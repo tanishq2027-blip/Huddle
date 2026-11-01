@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B0B0F">
+  <title>Huddle</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="guest">
+    <section id="join" class="join view">
+      <h1>Huddle</h1>
+      <p>Your phone becomes part of the speaker.</p>
+      <form id="join-form" class="join-form" novalidate>
+        <label for="guest-name">Your name</label>
+        <input id="guest-name" type="text" maxlength="20" autocomplete="given-name" aria-describedby="name-error">
+        <p id="name-error" role="alert" class="field-error"></p>
+        <button id="join-button" type="submit" class="primary">Join</button>
+      </form>
+      <small>Keep your screen on. On iPhone, turn off Silent Mode.</small>
+    </section>
+
+    <section id="player" class="player view" hidden>
+      <div id="orb" class="orb" aria-hidden="true"></div>
+      <div class="panel">
+        <h1 id="track" class="track-title">No song yet</h1>
+        <p id="status" role="status">Waiting for the host</p>
+        <details>
+          <summary>Sounds out of sync?</summary>
+          <label for="nudge">Adjust this phone <output id="nudge-value" for="nudge">0 ms</output></label>
+          <input id="nudge" type="range" min="-500" max="500" step="1" value="0">
+          <p class="hint">Timing offset: <span id="timing" class="numbers">Waiting</span></p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/build/guest.js"></script>
+</body>
+</html>

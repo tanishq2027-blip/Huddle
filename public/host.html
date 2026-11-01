@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B0B0F">
+  <title>Huddle Host</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="host">
+    <header>
+      <h1>Huddle</h1>
+      <p><span id="guests">0 guests</span> · <span id="connection">Connecting</span></p>
+    </header>
+
+    <section class="card invite">
+      <div id="qr" class="qr" role="img" aria-label="QR code for the guest page"></div>
+      <div>
+        <h2>Scan to join</h2>
+        <p>Guests must be on the same Wi-Fi or hotspot.</p>
+        <a id="guest-link" href="/"></a>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 id="track" class="now-playing">Add a song to start</h2>
+      <p id="elapsed" class="numbers">0:00</p>
+      <div class="controls">
+        <button id="play" type="button" class="primary" disabled>Play</button>
+        <button id="restart" type="button" class="secondary" disabled>Restart</button>
+        <button id="next" type="button" class="secondary" disabled>Next</button>
+      </div>
+      <div id="queue" class="tracks"></div>
+    </section>
+
+    <section class="card">
+      <h2>Guests</h2>
+      <p class="hint">Pause the music, keep a joined guest tab open on this laptop, hold a phone near it, then calibrate.</p>
+      <div id="guest-list" class="tracks"></div>
+      <p id="calibrate-status" role="status" class="hint"></p>
+    </section>
+
+    <section class="card">
+      <h2>Songs</h2>
+      <div id="tracks" class="tracks"></div>
+      <label class="secondary upload">
+        Add song
+        <input id="upload" type="file" accept=".mp3,.m4a,.wav">
+      </label>
+      <p id="upload-status" role="status" class="hint"></p>
+    </section>
+  </main>
+  <script type="module" src="/build/host.js"></script>
+</body>
+</html>
