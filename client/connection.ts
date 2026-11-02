@@ -17,9 +17,14 @@ type Handlers = {
   onConnection: (connected: boolean) => void;
   onCalibrate?: (startAt: number, role: CalibrationRole) => void;
   onAdjust?: (deltaMs: number) => void;
+  onWelcome?: (guestId: number) => void;
+  onLiveAudio?: (packet: ArrayBuffer) => void;
 };
 
+export const HOST_DEVICES = ['Laptop', 'Host phone'];
+
 export function deviceName(): string {
+  if (new URLSearchParams(location.search).has('autojoin')) return 'Host phone';
   if (/iPhone/.test(navigator.userAgent)) return 'iPhone';
   if (/iPad/.test(navigator.userAgent)) return 'iPad';
   if (/Android/.test(navigator.userAgent)) return 'Android phone';
@@ -63,6 +68,7 @@ export function connect(handlers: Handlers): Connection {
   const open = () => {
     const attempt = new WebSocket(`ws://${location.host}/ws`);
     socket = attempt;
+    socket.binaryType = 'arraybuffer';
     const connectTimer = window.setTimeout(() => {
       if (attempt.readyState === WebSocket.CONNECTING) reconnect();
     }, CONNECT_TIMEOUT_MS);
@@ -81,6 +87,10 @@ export function connect(handlers: Handlers): Connection {
     };
     socket.onmessage = (event) => {
       lastHeard = performance.now();
+      if (event.data instanceof ArrayBuffer) {
+        handlers.onLiveAudio?.(event.data);
+        return;
+      }
       const message: ServerMessage = JSON.parse(event.data);
       if (message.type === 'pong') {
         samples.push(makeSample(message.clientTime, message.serverTime, performance.now()));
@@ -91,6 +101,8 @@ export function connect(handlers: Handlers): Connection {
         handlers.onTracks(message.tracks);
       } else if (message.type === 'calibrate') {
         handlers.onCalibrate?.(message.startAt, message.role);
+      } else if (message.type === 'welcome') {
+        handlers.onWelcome?.(message.guestId);
       } else {
         handlers.onAdjust?.(message.deltaMs);
       }

@@ -9,12 +9,15 @@
 </head>
 <body>
   <main class="host">
-    <header>
-      <h1>Huddle</h1>
-      <p><span id="guests">0 guests</span> · <span id="connection">Connecting</span></p>
+    <header class="host-header">
+      <div>
+        <h1>Huddle</h1>
+        <p class="status-line"><span id="live-dot" class="live-dot" aria-hidden="true"></span><span id="connection">Connecting</span> · <span id="guests">No guests yet</span></p>
+      </div>
+      <button id="help" type="button" class="secondary small" hidden>How it works</button>
     </header>
 
-    <section class="card invite">
+    <section id="invite" class="card invite" data-panel="control">
       <div id="qr" class="qr" role="img" aria-label="QR code for the guest page"></div>
       <div>
         <h2>Scan to join</h2>
@@ -23,34 +26,107 @@
       </div>
     </section>
 
-    <section class="card">
-      <h2 id="track" class="now-playing">Add a song to start</h2>
-      <p id="elapsed" class="numbers">0:00</p>
-      <div class="controls">
-        <button id="play" type="button" class="primary" disabled>Play</button>
-        <button id="restart" type="button" class="secondary" disabled>Restart</button>
-        <button id="next" type="button" class="secondary" disabled>Next</button>
+    <section class="card player-card" data-panel="music" aria-label="Music player">
+      <div id="mode" class="segmented" role="group" aria-label="What to play" hidden>
+        <span class="segmented-thumb" aria-hidden="true"></span>
+        <button id="mode-songs" type="button" aria-pressed="true">Songs</button>
+        <button id="mode-share" type="button" aria-pressed="false">Phone audio</button>
       </div>
-      <div id="queue" class="tracks"></div>
+
+      <p id="player-status" class="eyebrow">No song</p>
+      <h2 id="track" class="player-title">Add a song to start</h2>
+
+      <div id="song-controls" class="song-controls">
+        <div class="seek">
+          <span id="elapsed" class="numbers">0:00</span>
+          <input id="seek" class="slider" type="range" min="0" max="1000" value="0" step="1" aria-label="Song position" disabled>
+          <span id="duration" class="numbers">0:00</span>
+        </div>
+        <div class="transport">
+          <button id="restart" type="button" class="icon-button" aria-label="Restart song" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 1-6.6 4.7" /><path d="M4 4v5h5" /></svg>
+          </button>
+          <button id="play" type="button" class="play-button" aria-label="Play" disabled>
+            <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+          </button>
+          <button id="next" type="button" class="icon-button" aria-label="Next song" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5.5v13l9-6.5z" /><path d="M18 5v14" /></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="share-controls" class="share-controls" hidden>
+        <p id="share-status" role="status" class="hint">Plays other apps on every guest phone. Some apps block this.</p>
+        <button id="share" type="button" class="primary">Start sharing</button>
+      </div>
+
+      <div class="volume">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /></svg>
+        <input id="volume" class="slider" type="range" min="0" max="100" value="100" step="1" aria-label="Volume on every phone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></svg>
+        <output id="volume-value" for="volume" class="numbers">100%</output>
+      </div>
     </section>
 
-    <section class="card">
-      <h2>Guests</h2>
-      <p class="hint">Pause the music, keep a joined guest tab open on this laptop, hold a phone near it, then calibrate.</p>
+    <section class="card" data-panel="music">
+      <div class="card-heading">
+        <h2>Up next</h2>
+        <p class="hint">Drag to reorder</p>
+      </div>
+      <ul id="queue" class="queue"></ul>
+      <p id="queue-empty" class="hint">Queue songs from your library below.</p>
+    </section>
+
+    <section id="party-card" class="card party-card" data-panel="control" hidden>
+      <p class="eyebrow">Your party</p>
+      <p class="party-count"><span id="party-guests" class="numbers">0</span> <span id="party-guests-label">guests listening</span></p>
+      <p id="party-address" class="hint numbers"></p>
+      <div class="party-actions">
+        <button id="show-qr" type="button" class="secondary">Show QR</button>
+        <button id="end-party" type="button" class="hold-button">
+          <span class="hold-fill" aria-hidden="true"></span>
+          <span class="hold-label">Hold to end party</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="card" data-panel="control">
+      <div class="card-heading">
+        <h2>Guests</h2>
+        <button id="calibrate-all" type="button" class="primary small">Calibrate all</button>
+      </div>
       <div id="guest-list" class="tracks"></div>
+      <div id="guests-empty" class="empty-state" hidden>
+        <p>No guests yet. Show friends your QR code to get started.</p>
+      </div>
       <p id="calibrate-status" role="status" class="hint"></p>
     </section>
 
-    <section class="card">
-      <h2>Songs</h2>
+    <section class="card" data-panel="music">
+      <h2>Library</h2>
       <div id="tracks" class="tracks"></div>
       <label class="secondary upload">
         Add song
-        <input id="upload" type="file" accept=".mp3,.m4a,.wav">
+        <input id="upload" type="file" accept="audio/*">
       </label>
       <p id="upload-status" role="status" class="hint"></p>
     </section>
   </main>
+
+  <div id="calibration-sheet" class="sheet-layer" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="sheet-scrim"></div>
+    <section class="sheet">
+      <h2 id="sheet-title">Calibrate all phones</h2>
+      <p id="sheet-hint" class="hint">Turn every guest phone to full volume, then place them in a half circle facing the host, about 30 cm away.</p>
+      <svg id="placement" class="placement" role="img" aria-label="Host phone in the middle, guest phones in a half circle around it"></svg>
+      <p id="sheet-status" role="status" class="sheet-status">Ready when you are.</p>
+      <div class="sheet-actions">
+        <button id="sheet-close" type="button" class="secondary">Close</button>
+        <button id="sheet-start" type="button" class="primary">Start</button>
+      </div>
+    </section>
+  </div>
   <script type="module" src="/build/host.js"></script>
 </body>
 </html>

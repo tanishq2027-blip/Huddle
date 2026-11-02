@@ -23,7 +23,15 @@
 
     <section id="player" class="player view" hidden>
       <div id="orb" class="orb" aria-hidden="true"></div>
-      <div class="panel">
+      <div id="host-invite" class="host-invite" hidden>
+        <p class="eyebrow">Your party</p>
+        <h1 class="invite-title">Scan to join</h1>
+        <div id="host-qr" class="qr big-qr" role="img" aria-label="QR code guests scan to join"></div>
+        <p id="host-link" class="numbers"></p>
+        <p id="host-guests" class="hint">No guests yet</p>
+        <p class="hint">Everyone must be on the same Wi-Fi or your hotspot.</p>
+      </div>
+      <div id="panel" class="panel">
         <h1 id="track" class="track-title">No song yet</h1>
         <p id="status" role="status">Waiting for the host</p>
         <details>
@@ -35,6 +43,15 @@
       </div>
     </section>
   </main>
+
+  <div id="calibration-overlay" class="calibration-overlay" role="alertdialog" aria-labelledby="calibration-title" aria-hidden="true" inert>
+    <div class="calibration-waves" aria-hidden="true">
+      <span></span><span></span><span></span>
+      <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></svg>
+    </div>
+    <h2 id="calibration-title">Please increase your volume to the maximum for calibration.</h2>
+    <p id="calibration-turn">Another phone is being calibrated. Your turn is coming.</p>
+  </div>
   <script type="module" src="/build/guest.js"></script>
 </body>
 </html>

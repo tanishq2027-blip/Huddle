@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -24,6 +24,9 @@ const CLICK_TRACKS = [
 const AUDIO_TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
 };
 const STATIC_FILES: Record<string, [string, string]> = {
@@ -52,6 +55,10 @@ const state: PlayState = {
   playing: false,
   startAt: 0,
   position: 0,
+  volume: 1,
+  calibration: { active: false, guestId: null },
+  live: false,
+  liveSilent: false,
   guests: 0,
   guestList: [],
   queue: [],
@@ -83,7 +90,7 @@ async function handleUpload(request: IncomingMessage, response: ServerResponse, 
   const name = basename(url.searchParams.get('name') ?? '');
   // The custom header forces a CORS preflight, so other websites can't post here.
   if (!isLoopback(request) || !request.headers['x-huddle-upload']) return send(response, 403, 'Host only');
-  if (!(extname(name).toLowerCase() in AUDIO_TYPES)) return send(response, 415, 'Use an MP3, M4A or WAV file');
+  if (!(extname(name).toLowerCase() in AUDIO_TYPES)) return send(response, 415, 'Use an MP3, M4A, AAC, WAV, FLAC or OGG file');
   await pipeline(request, createWriteStream(join(MUSIC_DIR, name)));
   broadcast({ type: 'tracks', tracks: listTracks() });
   send(response, 201, 'Added');
@@ -118,7 +125,10 @@ const server = createServer((request, response) => {
   if (url.pathname.startsWith('/audio/')) {
     const name = decodeURIComponent(url.pathname.slice('/audio/'.length));
     if (!listTracks().includes(name)) return send(response, 404, 'Not found');
-    response.writeHead(200, { 'content-type': AUDIO_TYPES[extname(name).toLowerCase()] });
+    response.writeHead(200, {
+      'content-type': AUDIO_TYPES[extname(name).toLowerCase()],
+      'content-length': statSync(join(MUSIC_DIR, name)).size,
+    });
     createReadStream(join(MUSIC_DIR, name)).pipe(response);
     return;
   }
@@ -205,6 +215,18 @@ function handleHostCommand(message: ClientMessage) {
     startFrom(state.position);
   } else if (message.type === 'pause' && state.playing) {
     pausedAt(Math.max(0, now() - state.startAt));
+  } else if (message.type === 'seek' && state.track && !state.live) {
+    const position = Math.max(0, message.position);
+    if (state.playing) startFrom(position);
+    else pausedAt(position);
+  } else if (message.type === 'move') {
+    const { from, to } = message;
+    if (!state.queue[from] || !state.queue[to]) return;
+    state.queue.splice(to, 0, ...state.queue.splice(from, 1));
+  } else if (message.type === 'volume') {
+    state.volume = Math.min(1, Math.max(0, message.level));
+  } else if (message.type === 'calibration-status') {
+    state.calibration = { active: message.active, guestId: message.guestId };
   } else if (message.type === 'restart' && state.track) {
     startFrom(0);
   } else {
@@ -235,7 +257,9 @@ sockets.on('connection', (socket, request) => {
       if (!guests.has(socket)) {
         const device = String(message.device).slice(0, 30);
         const name = uniqueName(String(message.name).trim().slice(0, MAX_NAME_LENGTH) || device);
-        guests.set(socket, { id: nextGuestId++, name, device });
+        const id = nextGuestId++;
+        guests.set(socket, { id, name, device });
+        socket.send(JSON.stringify({ type: 'welcome', guestId: id } satisfies ServerMessage));
         console.log(`${name} joined (${request.socket.remoteAddress})`);
         publishState();
       }

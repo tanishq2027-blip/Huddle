@@ -8,6 +8,12 @@ export type PlayState = {
   startAt: number;
   /** Position (ms) to resume from while paused. */
   position: number;
+  /** The host is streaming audio from other apps instead of playing a song. */
+  live: boolean;
+  liveSilent: boolean;
+  /** Master volume from 0 to 1, applied on top of each phone's own volume. */
+  volume: number;
+  calibration: { active: boolean; guestId: number | null };
   guests: number;
   guestList: Guest[];
   queue: string[];
@@ -25,6 +31,10 @@ export type ClientMessage =
   | { type: 'play' }
   | { type: 'pause' }
   | { type: 'restart' }
+  | { type: 'seek'; position: number }
+  | { type: 'move'; from: number; to: number }
+  | { type: 'volume'; level: number }
+  | { type: 'calibration-status'; active: boolean; guestId: number | null }
   | { type: 'calibrate'; guestId: number; startAt: number; role: CalibrationRole }
   | { type: 'adjust'; guestId: number; deltaMs: number };
 
@@ -33,4 +43,5 @@ export type ServerMessage =
   | { type: 'state'; state: PlayState }
   | { type: 'tracks'; tracks: string[] }
   | { type: 'calibrate'; startAt: number; role: CalibrationRole }
-  | { type: 'adjust'; deltaMs: number };
+  | { type: 'adjust'; deltaMs: number }
+  | { type: 'welcome'; guestId: number };

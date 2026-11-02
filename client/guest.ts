@@ -10,6 +10,7 @@ import { median } from '../shared/clock.ts';
 import type { PlayState } from '../shared/protocol.ts';
 import { audioTimeFor, playChirps, trackAudioClock } from './audio-clock.ts';
 import { connect, deviceName } from './connection.ts';
+import { swapText } from './motion.ts';
 
 const MIN_SCHEDULE_AHEAD_S = 0.15;
 const RESYNC_THRESHOLD_MS = 40;
@@ -20,6 +21,13 @@ const DRIFT_READINGS = 3;
 const MAX_NUDGE_MS = 500;
 const NUDGE_KEY = 'huddle-nudge';
 const NAME_KEY = 'huddle-name';
+const LIVE_SAMPLE_RATE = 48000;
+const LIVE_TIMESTAMP_BYTES = 8;
+/** Room for Wi-Fi hiccups before a live chunk has to be played. */
+const LIVE_LEAD_MS = 500;
+const ORB_ATTACK = 0.45;
+const ORB_RELEASE = 0.08;
+const VOLUME_GLIDE_S = 0.08;
 
 const joinView = document.querySelector<HTMLElement>('#join')!;
 const playerView = document.querySelector<HTMLElement>('#player')!;
@@ -32,6 +40,13 @@ const timingText = document.querySelector<HTMLElement>('#timing')!;
 const nudgeInput = document.querySelector<HTMLInputElement>('#nudge')!;
 const nudgeValue = document.querySelector<HTMLOutputElement>('#nudge-value')!;
 const orb = document.querySelector<HTMLElement>('#orb')!;
+const panel = document.querySelector<HTMLElement>('#panel')!;
+const hostInvite = document.querySelector<HTMLElement>('#host-invite')!;
+const hostQr = document.querySelector<HTMLElement>('#host-qr')!;
+const hostLink = document.querySelector<HTMLElement>('#host-link')!;
+const hostGuests = document.querySelector<HTMLElement>('#host-guests')!;
+const overlay = document.querySelector<HTMLElement>('#calibration-overlay')!;
+const overlayTurn = document.querySelector<HTMLElement>('#calibration-turn')!;
 
 let state: PlayState | null = null;
 let connected = false;
@@ -52,11 +67,25 @@ let rateSince = 0;
 let calibrating = false;
 let nudgeMs = readNudge();
 let guestName = '';
+let orbLevel = 0;
+let masterGain: GainNode | null = null;
+let myGuestId: number | null = null;
+const isHostListener = new URLSearchParams(location.search).has('autojoin');
 
 const connection = connect({
   onState: (next) => {
     state = next;
+    applyVolume();
+    renderOverlay();
+    if (isHostListener) {
+      const others = next.guests - 1;
+      swapText(hostGuests, others ? `${others} ${others === 1 ? 'guest' : 'guests'} listening` : 'No guests yet');
+    }
     reconcile();
+  },
+  onWelcome: (guestId) => {
+    myGuestId = guestId;
+    renderOverlay();
   },
   onTracks: () => {},
   onConnection: (isConnected) => {
@@ -82,6 +111,7 @@ const connection = connect({
       renderStatus();
     }, startAt - offset - performance.now() + CHIRP_COUNT * CHIRP_PERIOD_MS);
   },
+  onLiveAudio: (packet) => playLive(packet),
   onAdjust: (deltaMs) => {
     nudgeMs = Math.round(Math.max(-MAX_NUDGE_MS, Math.min(MAX_NUDGE_MS, nudgeMs + deltaMs)));
     renderNudge();
@@ -192,9 +222,63 @@ async function loadTrack(track: string) {
   reconcile();
 }
 
+/** Each packet is a server timestamp followed by stereo 16-bit audio. */
+function playLive(packet: ArrayBuffer) {
+  const offset = connection.clockOffset();
+  if (!context || !output || offset === null || !state?.live) return;
+  const capturedAt = new DataView(packet).getFloat64(0, true);
+  const pcm = new Int16Array(packet, LIVE_TIMESTAMP_BYTES);
+  const frames = pcm.length / 2;
+  const audio = context.createBuffer(2, frames, LIVE_SAMPLE_RATE);
+  const left = audio.getChannelData(0);
+  const right = audio.getChannelData(1);
+  for (let frame = 0; frame < frames; frame++) {
+    left[frame] = pcm[frame * 2] / 32768;
+    right[frame] = pcm[frame * 2 + 1] / 32768;
+  }
+  const when = audioTimeFor(capturedAt + LIVE_LEAD_MS + nudgeMs, offset, context);
+  if (when < context.currentTime) return;
+  const chunk = context.createBufferSource();
+  chunk.buffer = audio;
+  chunk.connect(output);
+  chunk.start(when);
+}
+
+/** Glides to the host's master volume rather than jumping, so changes sound smooth. */
+function applyVolume() {
+  if (!context || !masterGain || !state) return;
+  masterGain.gain.setTargetAtTime(state.volume, context.currentTime, VOLUME_GLIDE_S);
+}
+
+function renderOverlay() {
+  const show = Boolean(state?.calibration.active && context && !isHostListener);
+  overlay.classList.toggle('visible', show);
+  overlay.inert = !show;
+  overlay.setAttribute('aria-hidden', String(!show));
+  if (!show) return;
+  const myTurn = state!.calibration.guestId === myGuestId;
+  overlay.classList.toggle('is-turn', myTurn);
+  swapText(overlayTurn, myTurn
+    ? 'Calibrating this phone now. Keep it still and the room quiet.'
+    : 'Another phone is being calibrated. Your turn is coming.');
+}
+
+/** On the host's own phone, the Listen tab shows the code guests scan. */
+async function showHostInvite() {
+  panel.hidden = true;
+  hostInvite.hidden = false;
+  const info: { url: string; qr: string } = await (await fetch('/api/info')).json();
+  hostQr.innerHTML = info.qr;
+  hostLink.textContent = info.url;
+}
+
 function reconcile() {
   renderStatus();
   if (!context || !state) return;
+  if (state.live) {
+    stopSource();
+    return;
+  }
   if (state.track !== bufferTrack) {
     stopSource();
     buffer = null;
@@ -229,14 +313,18 @@ function checkDrift() {
 }
 
 function renderStatus() {
-  trackName.textContent = state?.track?.replace(/\.[^.]+$/, '') ?? 'No song yet';
-  if (!connected) statusText.textContent = 'Reconnecting';
-  else if (calibrating) statusText.textContent = 'Calibrating. Hold this phone near the laptop';
-  else if (context?.state === 'suspended') statusText.textContent = 'Tap anywhere to resume';
-  else if (loadFailed && loadFailed === state?.track) statusText.textContent = "This phone can't play that file";
-  else if (loadingTrack) statusText.textContent = 'Loading song';
-  else if (state?.playing) statusText.textContent = 'Playing';
-  else statusText.textContent = 'Waiting for the host';
+  swapText(trackName, state?.live ? 'Live audio' : state?.track?.replace(/\.[^.]+$/, '') ?? 'No song yet');
+  swapText(statusText, statusMessage());
+}
+
+function statusMessage(): string {
+  if (!connected) return 'Reconnecting';
+  if (calibrating) return 'Calibrating. Hold this phone near the host';
+  if (context?.state === 'suspended') return 'Tap anywhere to resume';
+  if (state?.live) return 'Playing from the host';
+  if (loadFailed && loadFailed === state?.track) return "This phone can't play that file";
+  if (loadingTrack) return 'Loading song';
+  return state?.playing ? 'Playing' : 'Waiting for the host';
 }
 
 function animateOrb() {
@@ -244,7 +332,9 @@ function animateOrb() {
     const levels = new Uint8Array(output.fftSize);
     output.getByteTimeDomainData(levels);
     const peak = levels.reduce((max, value) => Math.max(max, Math.abs(value - 128)), 0) / 128;
-    orb.style.setProperty('--level', peak.toFixed(3));
+    // Rises quickly with the beat, then settles slowly, like a real speaker cone.
+    orbLevel += (peak - orbLevel) * (peak > orbLevel ? ORB_ATTACK : ORB_RELEASE);
+    orb.style.setProperty('--level', orbLevel.toFixed(3));
   }
   requestAnimationFrame(animateOrb);
 }
@@ -268,7 +358,9 @@ joinForm.addEventListener('submit', (event) => {
   trackAudioClock(context);
   output = context.createAnalyser();
   output.fftSize = 512;
-  output.connect(context.destination);
+  masterGain = context.createGain();
+  output.connect(masterGain).connect(context.destination);
+  applyVolume();
   context.onstatechange = () => {
     renderStatus();
     if (context?.state === 'running') scheduledKey = null;
@@ -282,8 +374,12 @@ joinForm.addEventListener('submit', (event) => {
   void context.resume();
 
   connection.send({ type: 'joined', name: guestName, device: deviceName() });
-  joinView.hidden = true;
-  playerView.hidden = false;
+  const showPlayer = () => {
+    joinView.hidden = true;
+    playerView.hidden = false;
+  };
+  if (document.startViewTransition) document.startViewTransition(showPlayer);
+  else showPlayer();
   animateOrb();
   reconcile();
 });
@@ -313,6 +409,12 @@ nudgeInput.addEventListener('change', () => {
 
 nameInput.value = readName();
 renderNudge();
+if (isHostListener) {
+  // The host app plays through this page and has no tap to wait for.
+  nameInput.value = 'Host';
+  joinForm.requestSubmit();
+  void showHostInvite();
+}
 setInterval(() => {
   reconcile();
   checkDrift();
