@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
-import { Animated, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { PressableScale } from './PressableScale';
 import { colors } from './theme';
@@ -46,6 +46,13 @@ const DOT = 8;
 const DOT_ACTIVE = 24;
 const DOT_GAP = 14;
 const DOT_STEP = DOT + DOT_GAP;
+/** The iOS sheet curve: quick to start, long gentle settle. */
+const PAGE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
+const PAGE_MS = 520;
+const PARALLAX = 0.12;
+const DIM = 0.2;
+const BUTTON_HEIGHT = 56;
+const BUTTON_GAP = 10;
 
 function Rings() {
   return (
@@ -64,19 +71,65 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
   const [page, setPage] = useState(0);
   const last = SLIDES.length - 1;
 
-  const goTo = (index: number) => scroll.current?.scrollTo({ x: index * width, animated: true });
+  const offset = useRef(0);
+  const glide = useRef(new Animated.Value(0)).current;
+
+  // The page follows the live scroll position, so buttons always know where you are.
+  useEffect(() => {
+    const id = scrollX.addListener(({ value }) => {
+      offset.current = value;
+      setPage(Math.max(0, Math.min(last, Math.round(value / width))));
+    });
+    return () => scrollX.removeListener(id);
+  }, [scrollX, width, last]);
+
+  useEffect(() => {
+    const id = glide.addListener(({ value }) => scroll.current?.scrollTo({ x: value, animated: false }));
+    return () => glide.removeListener(id);
+  }, [glide]);
+
+  /** Glides from wherever the page is now; a finger on the screen interrupts it. */
+  const goTo = (index: number) => {
+    glide.stopAnimation();
+    glide.setValue(offset.current);
+    Animated.timing(glide, {
+      toValue: index * width,
+      duration: PAGE_MS,
+      easing: PAGE_EASING,
+      useNativeDriver: false,
+    }).start();
+  };
   const onSettle = (event: NativeSyntheticEvent<NativeScrollEvent>) =>
     setPage(Math.round(event.nativeEvent.contentOffset.x / width));
+
+  const onPage = (from: number, to: number, values: [number, number]) => scrollX.interpolate({
+    inputRange: [from * width, to * width],
+    outputRange: values,
+    extrapolate: 'clamp',
+  });
+  const backIn = onPage(0, 1, [0, 1]);
+  const lastIn = onPage(last - 1, last, [0, 1]);
 
   return (
     <View style={styles.screen}>
       <View style={styles.top}>
-        <Text style={styles.brand}>Huddle</Text>
-        {page < last && (
+        <View style={styles.topLeft}>
+          {/* The logo hands over to Back as you leave the first page. */}
+          <Animated.Text style={[styles.brand, { opacity: onPage(0, 1, [1, 0]) }]}>Huddle</Animated.Text>
+          <Animated.View
+            pointerEvents={page > 0 ? 'auto' : 'none'}
+            style={[styles.backWrap, { opacity: backIn, transform: [{ translateX: onPage(0, 1, [-12, 0]) }] }]}
+          >
+            <PressableScale accessibilityRole="button" accessibilityLabel="Previous page" onPress={() => goTo(page - 1)} style={styles.back}>
+              <Text style={styles.backLabel}>‹ Back</Text>
+            </PressableScale>
+          </Animated.View>
+        </View>
+        <Animated.View pointerEvents={page < last ? 'auto' : 'none'} style={{ opacity: onPage(last - 1, last, [1, 0]) }}>
           <PressableScale accessibilityRole="button" onPress={() => goTo(last)} style={styles.skip}>
             <Text style={styles.skipLabel}>Skip</Text>
           </PressableScale>
-        )}
+        </Animated.View>
       </View>
 
       <Animated.ScrollView
@@ -85,14 +138,15 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         onMomentumScrollEnd={onSettle}
+        onScrollBeginDrag={() => glide.stopAnimation()}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: true })}
         scrollEventThrottle={16}
       >
         {SLIDES.map((slide, index) => {
           const range = [(index - 1) * width, index * width, (index + 1) * width];
           // Text drifts a little slower than the page, which gives the swipe depth.
-          const shift = scrollX.interpolate({ inputRange: range, outputRange: [width * 0.25, 0, -width * 0.25] });
-          const fade = scrollX.interpolate({ inputRange: range, outputRange: [0, 1, 0] });
+          const shift = scrollX.interpolate({ inputRange: range, outputRange: [width * PARALLAX, 0, -width * PARALLAX] });
+          const fade = scrollX.interpolate({ inputRange: range, outputRange: [DIM, 1, DIM] });
           return (
             <View key={slide.title} style={[styles.slide, { width }]}>
               {index === 0 && <Rings />}
@@ -129,20 +183,34 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
           />
         </View>
 
-        {page < last ? (
-          <PressableScale accessibilityRole="button" onPress={() => goTo(page + 1)} style={styles.primary}>
-            <Text style={styles.primaryLabel}>Next</Text>
-          </PressableScale>
-        ) : (
-          <View style={styles.choices}>
+        {/* Both sets stay mounted in one fixed slot and trade places as you reach the end. */}
+        <View style={styles.actions}>
+          <Animated.View
+            pointerEvents={page < last ? 'auto' : 'none'}
+            style={[styles.nextLayer, {
+              opacity: onPage(last - 1, last, [1, 0]),
+              transform: [{ translateY: onPage(last - 1, last, [0, 16]) }],
+            }]}
+          >
+            <PressableScale accessibilityRole="button" onPress={() => goTo(page + 1)} style={styles.primary}>
+              <Text style={styles.primaryLabel}>Next</Text>
+            </PressableScale>
+          </Animated.View>
+          <Animated.View
+            pointerEvents={page === last ? 'auto' : 'none'}
+            style={[styles.choices, {
+              opacity: lastIn,
+              transform: [{ translateY: onPage(last - 1, last, [24, 0]) }, { scale: onPage(last - 1, last, [0.97, 1]) }],
+            }]}
+          >
             <PressableScale accessibilityRole="button" onPress={() => onChoose('host')} style={styles.primary}>
               <Text style={styles.primaryLabel}>Host a party</Text>
             </PressableScale>
             <PressableScale accessibilityRole="button" onPress={() => onChoose('guest')} style={styles.secondary}>
               <Text style={styles.secondaryLabel}>Join a party</Text>
             </PressableScale>
-          </View>
-        )}
+          </Animated.View>
+        </View>
       </View>
     </View>
   );
@@ -151,7 +219,11 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: 16 },
-  brand: { color: colors.lime, fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  brand: { position: 'absolute', color: colors.lime, fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  topLeft: { minHeight: 44, minWidth: 96, justifyContent: 'center' },
+  backWrap: { position: 'absolute', left: -12 },
+  back: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
+  backLabel: { color: colors.text, fontSize: 17, fontWeight: '700' },
   skip: { minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
   skipLabel: { color: colors.muted, fontSize: 16, fontWeight: '600' },
   slide: { flex: 1, justifyContent: 'center', paddingHorizontal: 28 },
@@ -175,9 +247,11 @@ const styles = StyleSheet.create({
     borderRadius: DOT / 2,
     backgroundColor: colors.lime,
   },
-  choices: { gap: 10 },
-  primary: { minHeight: 56, borderRadius: 16, backgroundColor: colors.lime, alignItems: 'center', justifyContent: 'center' },
+  actions: { height: BUTTON_HEIGHT * 2 + BUTTON_GAP },
+  nextLayer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  choices: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: BUTTON_GAP },
+  primary: { minHeight: BUTTON_HEIGHT, borderRadius: 16, backgroundColor: colors.lime, alignItems: 'center', justifyContent: 'center' },
   primaryLabel: { color: colors.bg, fontSize: 18, fontWeight: '800' },
-  secondary: { minHeight: 56, borderRadius: 16, backgroundColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  secondary: { minHeight: BUTTON_HEIGHT, borderRadius: 16, backgroundColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   secondaryLabel: { color: colors.text, fontSize: 18, fontWeight: '700' },
 });

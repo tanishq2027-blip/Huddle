@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Animated,
+  AppState,
   PermissionsAndroid,
   Pressable,
   StatusBar,
@@ -27,7 +28,7 @@ const BASE_URL = 'http://127.0.0.1:8080';
 const INTRO_KEY = 'huddle-intro-seen';
 /** Older versions saved the chosen mode, which also means the intro was seen. */
 const LEGACY_MODE_KEY = 'huddle-mode';
-const GESTURE_BAR_HEIGHT = 24;
+const MIN_BOTTOM_GAP = 8;
 const PAGE_SHIFT = 24;
 const INDICATOR_WIDTH = 48;
 const HOST_TABS = ['Control', 'Music', 'Listen'] as const;
@@ -110,7 +111,38 @@ function useTabPages(tabs: readonly Tab[], tab: Tab, content: Partial<Record<Tab
   return { pages, indicator };
 }
 
+const INSET_RETRY_MS = 100;
+const INSET_TRIES = 20;
+
+/**
+ * Reads the system bar heights from the live window. StatusBar.currentHeight is fixed at
+ * startup and is sometimes 0, which put the app under the clock.
+ */
+function useSystemInsets() {
+  const [insets, setInsets] = useState({ top: StatusBar.currentHeight ?? 0, bottom: 0 });
+
+  useEffect(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = () => {
+      const measured = HuddleServer.systemInsets();
+      if (measured.top > 0) setInsets(measured);
+      else if (++tries < INSET_TRIES) timer = setTimeout(read, INSET_RETRY_MS);
+    };
+    read();
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status === 'active') read();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, []);
+  return insets;
+}
+
 export default function App() {
+  const insets = useSystemInsets();
   useKeepAwake();
   const [loaded, setLoaded] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
@@ -204,12 +236,12 @@ export default function App() {
   if (!loaded) return <View style={styles.screen} />;
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
       <StatusBar barStyle="light-content" />
       {mode && (
         <>
           {pages}
-          <View style={styles.tabs}>
+          <View style={[styles.tabs, { paddingBottom: Math.max(insets.bottom, MIN_BOTTOM_GAP) }]}>
             <Animated.View style={[styles.indicator, indicator]} />
             {tabs.map((name) => (
               <TabButton key={name} name={name} active={tab === name} onPress={() => setTab(name)} />
@@ -219,7 +251,7 @@ export default function App() {
       )}
       {/* The intro covers the app instead of replacing it, so a host's music keeps playing. */}
       {(showIntro || !mode) && (
-        <Animated.View style={[styles.intro, { opacity: introIn, transform: [{ translateY: introRise }] }]}>
+        <Animated.View style={[styles.intro, { top: insets.top, opacity: introIn, transform: [{ translateY: introRise }] }]}>
           {showIntro ? (
             <Intro onChoose={choose} />
           ) : (
@@ -232,14 +264,14 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, paddingTop: StatusBar.currentHeight },
+  screen: { flex: 1, backgroundColor: colors.bg },
   pages: { flex: 1 },
   page: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.bg },
   web: { flex: 1, backgroundColor: colors.bg },
   // The active tab page is raised, so the intro must sit above every page, web views included.
   intro: {
     position: 'absolute',
-    top: StatusBar.currentHeight ?? 0,
+    top: 0,
     right: 0,
     bottom: 0,
     left: 0,
@@ -251,7 +283,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderTopWidth: 1,
     borderTopColor: colors.line,
-    paddingBottom: GESTURE_BAR_HEIGHT,
   },
   indicator: {
     position: 'absolute',

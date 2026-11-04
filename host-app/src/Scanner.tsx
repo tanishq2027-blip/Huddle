@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { ComponentRef } from 'react';
+import { Animated, Easing, Keyboard, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import type { BarcodeScanningResult } from 'expo-camera';
 import { PressableScale } from './PressableScale';
-import { colors } from './theme';
+import { colors, settleSpring } from './theme';
 
 const FRAME = 248;
+/** Space kept between the address field and the top of the keyboard. */
+const KEYBOARD_GAP = 24;
 const PARTY_URL = /^http:\/\/\d{1,3}(\.\d{1,3}){3}:\d{2,5}\/?$/;
 
 /** Accepts only a Huddle party address, never an arbitrary website. */
@@ -22,6 +25,30 @@ export function Scanner({ onJoin }: { onJoin: (url: string) => void }) {
   const [error, setError] = useState('');
   const scanned = useRef(false);
   const sweep = useRef(new Animated.Value(0)).current;
+  const lift = useRef(new Animated.Value(0)).current;
+  const manualRow = useRef<ComponentRef<typeof View>>(null);
+  const liftNow = useRef(0);
+
+  useEffect(() => {
+    const id = lift.addListener(({ value }) => (liftNow.current = value));
+    return () => lift.removeListener(id);
+  }, [lift]);
+
+  // Lifts the screen just enough to keep the address field above the keyboard.
+  useEffect(() => {
+    const settle = (toValue: number) => Animated.spring(lift, { toValue, ...settleSpring }).start();
+    const shown = Keyboard.addListener('keyboardDidShow', (event) => {
+      manualRow.current?.measureInWindow((_x: number, y: number, _width: number, height: number) => {
+        const overlap = y - liftNow.current + height + KEYBOARD_GAP - event.endCoordinates.screenY;
+        settle(-Math.max(0, overlap));
+      });
+    });
+    const hidden = Keyboard.addListener('keyboardDidHide', () => settle(0));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, [lift]);
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -50,7 +77,7 @@ export function Scanner({ onJoin }: { onJoin: (url: string) => void }) {
   const sweepY = sweep.interpolate({ inputRange: [0, 1], outputRange: [0, FRAME - 4] });
 
   return (
-    <View style={styles.screen}>
+    <Animated.View style={[styles.screen, { transform: [{ translateY: lift }] }]}>
       <Text style={styles.title} accessibilityRole="header">Join a party</Text>
       <Text style={styles.body}>Scan the QR code on the host&apos;s Listen tab. Be on the same Wi-Fi or hotspot first.</Text>
 
@@ -81,7 +108,7 @@ export function Scanner({ onJoin }: { onJoin: (url: string) => void }) {
       {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
 
       <Text style={styles.label}>Or type the address</Text>
-      <View style={styles.manual}>
+      <View ref={manualRow} style={styles.manual}>
         <TextInput
           value={address}
           onChangeText={(text) => {
@@ -101,7 +128,7 @@ export function Scanner({ onJoin }: { onJoin: (url: string) => void }) {
           <Text style={styles.primaryLabel}>Join</Text>
         </PressableScale>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

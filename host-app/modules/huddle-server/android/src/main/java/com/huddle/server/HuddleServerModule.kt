@@ -2,6 +2,7 @@ package com.huddle.server
 
 import android.app.Activity
 import android.media.projection.MediaProjectionManager
+import android.view.WindowInsets
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -32,6 +33,17 @@ class HuddleServerModule : Module() {
       val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
       val manager = activity.getSystemService(MediaProjectionManager::class.java)
       activity.startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE_REQUEST)
+    }
+
+    /** System bar heights in dp, read from the live window so they are never stale. */
+    Function("systemInsets") {
+      val activity = appContext.currentActivity
+      val insets = activity?.window?.decorView?.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
+      val density = activity?.resources?.displayMetrics?.density ?: 1f
+      mapOf(
+        "top" to (insets?.top ?: 0) / density,
+        "bottom" to (insets?.bottom ?: 0) / density,
+      )
     }
 
     Function("stopSharing") {
