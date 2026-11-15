@@ -1,73 +1,104 @@
 import { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, Text, View } from 'react-native';
 import type { Mode } from './Intro';
 import { PressableScale } from './PressableScale';
-import { colors, settleSpring } from './theme';
+import { font, makeStyles, settleSpring, type } from './theme';
+import { Button, ThemeToggle } from './ui';
 
-const STAGGER_MS = 70;
-const RISE = 24;
+const STAGGER_MS = 60;
+const RISE = 16;
 
 type Choice = { mode: Mode; title: string; detail: string };
 
 const CHOICES: Choice[] = [
-  { mode: 'host', title: 'Host a party', detail: 'Play music from this phone. Friends scan your QR code.' },
-  { mode: 'guest', title: 'Join a party', detail: 'Scan the host\'s QR code and play along.' },
+  { mode: 'host', title: 'Host a party', detail: 'Play music from this phone. Friends scan your code.' },
+  { mode: 'guest', title: 'Join a party', detail: 'Scan a friend\'s code and play along.' },
 ];
 
 /** Shown every time the app opens, so each session starts with a clear choice. */
 export function ModePicker({ onChoose, onIntro }: { onChoose: (mode: Mode) => void; onIntro: () => void }) {
-  const entrances = useRef(CHOICES.map(() => new Animated.Value(0))).current;
+  const styles = useStyles();
+  const entrances = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
 
   useEffect(() => {
-    Animated.stagger(
-      STAGGER_MS,
-      entrances.map((value) => Animated.spring(value, { toValue: 1, ...settleSpring })),
-    ).start();
+    Animated.stagger(STAGGER_MS, entrances.map((value) => Animated.spring(value, { toValue: 1, ...settleSpring }))).start();
   }, [entrances]);
+
+  const rise = (value: Animated.Value) => ({
+    opacity: value,
+    transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [RISE, 0] }) }],
+  });
 
   return (
     <View style={styles.screen}>
-      <Text style={styles.brand}>Huddle</Text>
-      <Text style={styles.title} accessibilityRole="header">What are we doing?</Text>
-      <View style={styles.choices}>
-        {CHOICES.map((choice, index) => (
-          <Animated.View
-            key={choice.mode}
-            style={{
-              opacity: entrances[index],
-              transform: [{ translateY: entrances[index].interpolate({ inputRange: [0, 1], outputRange: [RISE, 0] }) }],
-            }}
-          >
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityHint={choice.detail}
-              onPress={() => onChoose(choice.mode)}
-              style={[styles.card, choice.mode === 'host' && styles.hostCard]}
-            >
-              <Text style={[styles.cardTitle, choice.mode === 'host' && styles.hostText]}>{choice.title}</Text>
-              <Text style={[styles.cardDetail, choice.mode === 'host' && styles.hostDetail]}>{choice.detail}</Text>
-            </PressableScale>
-          </Animated.View>
-        ))}
+      <View style={styles.top}>
+        <View style={styles.mark}>
+          <View style={styles.markDot} />
+          <View style={styles.markRing} />
+        </View>
+        <ThemeToggle />
       </View>
-      <PressableScale accessibilityRole="button" onPress={onIntro} style={styles.link}>
-        <Text style={styles.linkLabel}>How Huddle works</Text>
-      </PressableScale>
+
+      <View style={styles.middle}>
+        <Animated.View style={rise(entrances[0])}>
+          <Text style={styles.title} accessibilityRole="header">
+            What&apos;s the <Text style={styles.accentWord}>plan</Text>?
+          </Text>
+          <Text style={styles.lead}>Huddle turns everyone&apos;s phones into one big speaker.</Text>
+        </Animated.View>
+
+        <View style={styles.choices}>
+          {CHOICES.map((choice, index) => {
+            const host = choice.mode === 'host';
+            return (
+              <Animated.View key={choice.mode} style={rise(entrances[index + 1])}>
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityHint={choice.detail}
+                  onPress={() => onChoose(choice.mode)}
+                  style={[styles.card, host && styles.hostCard]}
+                >
+                  <View style={[styles.badge, host && styles.hostBadge]}>
+                    {host ? <View style={styles.badgeHost} /> : <View style={styles.badgeJoin} />}
+                  </View>
+                  <View style={styles.cardText}>
+                    <Text style={[styles.cardTitle, host && styles.hostText]}>{choice.title}</Text>
+                    <Text style={[styles.cardDetail, host && styles.hostDetail]}>{choice.detail}</Text>
+                  </View>
+                  <Text style={[styles.chevron, host && styles.hostText]}>›</Text>
+                </PressableScale>
+              </Animated.View>
+            );
+          })}
+        </View>
+      </View>
+
+      <Button kind="plain" label="How Huddle works" onPress={onIntro} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: 24, justifyContent: 'center', gap: 16 },
-  brand: { color: colors.lime, fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
-  title: { color: colors.text, fontSize: 44, lineHeight: 48, fontWeight: '800', letterSpacing: -1.4, marginBottom: 8 },
+const useStyles = makeStyles((c) => ({
+  screen: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 20, paddingBottom: 24 },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12, marginRight: -8 },
+  mark: { width: 40, height: 40, borderRadius: 12, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
+  markDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.onAccent, marginRight: -2 },
+  markRing: { width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: c.onAccent, marginLeft: -2 },
+  middle: { flex: 1, justifyContent: 'center', gap: 28 },
+  title: { ...type.largeTitle, color: c.text },
+  accentWord: { ...font.accent, fontSize: 34 },
+  lead: { ...type.body, color: c.text2, marginTop: 8 },
   choices: { gap: 12 },
-  card: { padding: 24, borderRadius: 24, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, gap: 6 },
-  hostCard: { backgroundColor: colors.lime, borderColor: colors.lime },
-  cardTitle: { color: colors.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.6 },
-  hostText: { color: colors.bg },
-  cardDetail: { color: colors.muted, fontSize: 16, lineHeight: 22 },
-  hostDetail: { color: 'rgba(11, 11, 15, 0.72)' },
-  link: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
-  linkLabel: { color: colors.muted, fontSize: 16, fontWeight: '600', textDecorationLine: 'underline' },
-});
+  card: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderRadius: 22, backgroundColor: c.surface },
+  hostCard: { backgroundColor: c.accent },
+  badge: { width: 44, height: 44, borderRadius: 14, backgroundColor: c.surface2, alignItems: 'center', justifyContent: 'center' },
+  hostBadge: { backgroundColor: 'rgba(28, 26, 22, 0.1)' },
+  badgeHost: { width: 16, height: 16, borderRadius: 8, backgroundColor: c.onAccent },
+  badgeJoin: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: c.text },
+  cardText: { flex: 1, gap: 2 },
+  cardTitle: { ...type.headline, color: c.text },
+  hostText: { color: c.onAccent },
+  cardDetail: { ...type.subhead, color: c.text2 },
+  hostDetail: { color: 'rgba(28, 26, 22, 0.7)' },
+  chevron: { ...font.regular, fontSize: 28, color: c.text3, marginTop: -4 },
+}));

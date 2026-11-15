@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 const SIZE = 1024;
-const INK = [11, 11, 15];
-const LIME = [198, 255, 61];
+const YELLOW = [245, 195, 59];
+const INK = [28, 26, 22];
 const WHITE = [255, 255, 255];
 const assets = join(import.meta.dirname, '..', 'assets');
 
@@ -48,12 +48,15 @@ function png(pixels) {
 
 const smooth = (edge) => Math.max(0, Math.min(1, edge + 0.5));
 
-/** A centre dot with two widening rings: one sound, reaching everyone around it. */
+/** Two friends side by side: a solid dot and an open ring, overlapping slightly. */
 function coverage(x, y, scale) {
-  const distance = Math.hypot(x - SIZE / 2, y - SIZE / 2) / scale;
-  const dot = smooth(70 * scale - distance * scale);
-  const ring = (radius, width) => smooth(width * scale - Math.abs(distance - radius) * scale);
-  return Math.max(dot, ring(160, 26) * 0.92, ring(270, 26) * 0.62);
+  const offset = 96 * scale;
+  const radius = 150 * scale;
+  const left = Math.hypot(x - (SIZE / 2 - offset), y - SIZE / 2);
+  const right = Math.hypot(x - (SIZE / 2 + offset), y - SIZE / 2);
+  const dot = smooth(radius - left);
+  const ring = smooth(22 * scale - Math.abs(right - (radius - 22 * scale)));
+  return Math.max(dot, ring);
 }
 
 function draw(color, background, scale) {
@@ -80,10 +83,10 @@ function solid(color) {
   return png(pixels);
 }
 
-writeFileSync(join(assets, 'icon.png'), draw(LIME, INK, 1));
-writeFileSync(join(assets, 'splash-icon.png'), draw(LIME, null, 1));
-writeFileSync(join(assets, 'favicon.png'), draw(LIME, INK, 1));
+writeFileSync(join(assets, 'icon.png'), draw(INK, YELLOW, 1));
+writeFileSync(join(assets, 'splash-icon.png'), draw(INK, null, 1));
+writeFileSync(join(assets, 'favicon.png'), draw(INK, YELLOW, 1));
 // Android crops adaptive icons, so the mark sits inside the safe centre.
-writeFileSync(join(assets, 'android-icon-foreground.png'), draw(LIME, null, 0.72));
-writeFileSync(join(assets, 'android-icon-background.png'), solid(INK));
+writeFileSync(join(assets, 'android-icon-foreground.png'), draw(INK, null, 0.72));
+writeFileSync(join(assets, 'android-icon-background.png'), solid(YELLOW));
 writeFileSync(join(assets, 'android-icon-monochrome.png'), draw(WHITE, null, 0.72));

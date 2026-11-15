@@ -3,3 +3,4 @@ public/build/
 music/
 debug/
 *.apk
+sound-previews/*.wav

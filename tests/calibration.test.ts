@@ -7,6 +7,8 @@ import {
   HOST_CHIRP,
   makeChirp,
   measureGuestError,
+  PROFILES,
+  calibrationSounds,
   summarizeRuns,
 } from '../shared/calibration.ts';
 
@@ -73,8 +75,37 @@ test('agreeing runs give the middle value', () => {
   assert.equal(summary.steady, true);
 });
 
+test('a phone already in sync passes even if one check missed it', () => {
+  const summary = summarizeRuns([run(3), run(null)]);
+  assert.equal(summary.steady, true);
+  assert.equal(summary.inSync, true);
+});
+
+test('one check alone is not enough to move a phone', () => {
+  assert.equal(summarizeRuns([run(-60), run(null)]).steady, false);
+});
+
 test('disagreeing runs are not trusted', () => {
   assert.equal(summarizeRuns([run(-84), run(45), run(-110)]).steady, false);
+});
+
+test('Quick Sync measures laser zaps 0.6 s apart', () => {
+  const { periodMs, guestDelayMs, count } = PROFILES.quick;
+  const sounds = calibrationSounds('quick', RATE);
+  const recording = new Float32Array(RATE * 5);
+  for (let beat = 0; beat < count; beat++) {
+    mix(recording, sounds.host, 400 + beat * periodMs, 0.5);
+    mix(recording, sounds.guest, 400 + beat * periodMs + guestDelayMs + 200, 0.15);
+  }
+  const error = measureGuestError(recording, RATE, 'quick');
+  assert.ok(error !== null && Math.abs(error - 200) < 1, `got ${error}`);
+});
+
+test('Quick Sync reports nothing when the guest is silent', () => {
+  const sounds = calibrationSounds('quick', RATE);
+  const recording = new Float32Array(RATE * 5);
+  for (let beat = 0; beat < PROFILES.quick.count; beat++) mix(recording, sounds.host, 400 + beat * PROFILES.quick.periodMs, 0.5);
+  assert.equal(measureGuestError(recording, RATE, 'quick'), null);
 });
 
 test('reports nothing when the guest is silent', () => {

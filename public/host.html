@@ -3,123 +3,214 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0B0B0F">
+  <meta name="theme-color" content="#FAF8F4">
   <title>Huddle Host</title>
+  <script>(function () { var c = window.__huddleTheme; try { c = c || localStorage.getItem('huddle-theme'); } catch (e) {} if (c !== 'light' && c !== 'dark') c = window.__huddleSystem || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = c; })();</script>
+  <link rel="preload" href="/fonts/sans-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/sans-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <main class="host">
-    <header class="host-header">
-      <div>
-        <h1>Huddle</h1>
-        <p class="status-line"><span id="live-dot" class="live-dot" aria-hidden="true"></span><span id="connection">Connecting</span> · <span id="guests">No guests yet</span></p>
+  <main class="app host">
+    <header class="top">
+      <div class="top-text">
+        <h1 class="page-title"><span data-title="all">Huddle</span><span data-title="music">Music</span><span data-title="control">Party</span></h1>
+        <p class="status"><span id="live-dot" class="dot" aria-hidden="true"></span><span id="connection">Connecting</span><span aria-hidden="true">·</span><span id="guests">No friends yet</span></p>
       </div>
-      <button id="help" type="button" class="secondary small" hidden>How it works</button>
+      <div class="top-actions">
+        <button id="theme-toggle" type="button" class="icon-button" aria-label="Switch light or dark">
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></svg>
+        </button>
+        <button id="open-settings" type="button" class="icon-button" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        </button>
+      </div>
     </header>
 
-    <section id="invite" class="card invite" data-panel="control">
-      <div id="qr" class="qr" role="img" aria-label="QR code for the guest page"></div>
-      <div>
-        <h2>Scan to join</h2>
-        <p>Guests must be on the same Wi-Fi or hotspot.</p>
-        <a id="guest-link" href="/"></a>
+    <!-- Music: what plays -->
+    <section class="section" data-panel="music" aria-labelledby="queue-heading">
+      <div class="section-head">
+        <h2 id="queue-heading">Up next</h2>
+        <span id="queue-hint" class="hint">Drag to reorder</span>
+      </div>
+      <ul id="queue" class="list queue"></ul>
+      <p id="queue-empty" class="empty">Nothing queued. Tap <span class="inline-icon" aria-label="more">•••</span> on a song to add it.</p>
+    </section>
+
+    <section class="section" data-panel="music" aria-labelledby="library-heading">
+      <div class="section-head">
+        <h2 id="library-heading">Library</h2>
+        <label class="pill-button upload">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>
+          <span>Add song</span>
+          <input id="upload" type="file" accept="audio/*">
+        </label>
+      </div>
+      <ul id="tracks" class="list"></ul>
+      <p id="tracks-empty" class="empty" hidden>No songs yet. Add one from your phone.</p>
+      <p id="upload-status" role="status" class="hint"></p>
+    </section>
+
+    <!-- Party: who is listening -->
+    <section id="invite" class="invite" data-panel="control" aria-labelledby="invite-heading">
+      <div id="qr" class="qr" role="img" aria-label="QR code friends scan to join"></div>
+      <div class="invite-text">
+        <h2 id="invite-heading">Invite friends</h2>
+        <p>Scan with any phone camera. Everyone needs the same Wi-Fi or your hotspot.</p>
+        <div class="link-row">
+          <a id="guest-link" href="/"></a>
+          <button id="copy-link" type="button" class="pill-button small">Copy</button>
+        </div>
       </div>
     </section>
 
-    <section class="card player-card" data-panel="music" aria-label="Music player">
+    <section class="section" data-panel="control" aria-labelledby="friends-heading">
+      <div class="section-head">
+        <h2 id="friends-heading">Friends <span id="friend-count" class="count"></span></h2>
+        <button id="calibrate-all" type="button" class="pill-button accent">Sync everyone</button>
+      </div>
+      <ul id="guest-list" class="list"></ul>
+      <p id="guests-empty" class="empty">No one here yet. Friends show up as they join.</p>
+      <p id="calibrate-status" role="status" class="hint"></p>
+    </section>
+
+    <section class="end-section" data-panel="control">
+      <button id="end-party" type="button" class="hold-button">
+        <span class="hold-fill" aria-hidden="true"></span>
+        <span class="hold-label">Hold to end party</span>
+      </button>
+    </section>
+  </main>
+
+  <!-- Floating player -->
+  <div id="deck" class="deck" role="region" aria-label="Player">
+    <button id="deck-open" type="button" class="deck-main" aria-label="Open player">
+      <span id="deck-tile" class="tile" aria-hidden="true">♪</span>
+      <span class="deck-text">
+        <span id="deck-title" class="deck-title">Add a song to start</span>
+        <span id="deck-sub" class="deck-sub">Nothing playing</span>
+      </span>
+    </button>
+    <div class="deck-controls">
+      <button id="deck-previous" type="button" class="icon-button" aria-label="Previous song" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M17 6.4v11.2a.7.7 0 0 1-1.1.6L8.4 12.6a.7.7 0 0 1 0-1.2l7.5-5.6a.7.7 0 0 1 1.1.6z"/><path d="M6.5 6v12"/></svg>
+      </button>
+      <button id="deck-play" type="button" class="icon-button play-small" aria-label="Play" disabled>
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M8 6.2v11.6a.8.8 0 0 0 1.2.7l9.4-5.8a.8.8 0 0 0 0-1.4L9.2 5.5A.8.8 0 0 0 8 6.2z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="6.5" y="5.5" width="4" height="13" rx="1.2"/><rect class="fill" x="13.5" y="5.5" width="4" height="13" rx="1.2"/></svg>
+      </button>
+      <button id="deck-next" type="button" class="icon-button" aria-label="Next song" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M7 6.4v11.2a.7.7 0 0 0 1.1.6l7.5-5.6a.7.7 0 0 0 0-1.2L8.1 5.8a.7.7 0 0 0-1.1.6z"/><path d="M17.5 6v12"/></svg>
+      </button>
+    </div>
+    <span class="deck-progress" aria-hidden="true"><span id="deck-fill"></span></span>
+  </div>
+
+  <!-- Full player -->
+  <div id="player-layer" class="sheet-layer" hidden>
+    <div class="scrim"></div>
+    <section class="sheet player-sheet" role="dialog" aria-modal="true" aria-label="Now playing">
+      <span class="grabber" aria-hidden="true"></span>
       <div id="mode" class="segmented" role="group" aria-label="What to play" hidden>
         <span class="segmented-thumb" aria-hidden="true"></span>
-        <button id="mode-songs" type="button" aria-pressed="true">Songs</button>
+        <button id="mode-songs" type="button" aria-pressed="true">Library</button>
         <button id="mode-share" type="button" aria-pressed="false">Phone audio</button>
       </div>
 
-      <p id="player-status" class="eyebrow">No song</p>
-      <h2 id="track" class="player-title">Add a song to start</h2>
+      <div id="art" class="art" aria-hidden="true"><span id="art-letter">♪</span></div>
+      <div class="player-text">
+        <p id="player-status" class="eyebrow">Nothing playing</p>
+        <h2 id="track" class="player-title">Add a song to start</h2>
+        <p id="track-meta" class="caption"></p>
+      </div>
 
       <div id="song-controls" class="song-controls">
         <div class="seek">
-          <span id="elapsed" class="numbers">0:00</span>
           <input id="seek" class="slider" type="range" min="0" max="1000" value="0" step="1" aria-label="Song position" disabled>
-          <span id="duration" class="numbers">0:00</span>
+          <div class="seek-times"><span id="elapsed" class="numbers">0:00</span><span id="duration" class="numbers">0:00</span></div>
         </div>
         <div class="transport">
-          <button id="restart" type="button" class="icon-button" aria-label="Restart song" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 1-6.6 4.7" /><path d="M4 4v5h5" /></svg>
+          <button id="previous" type="button" class="icon-button large" aria-label="Previous song" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M17 6.4v11.2a.7.7 0 0 1-1.1.6L8.4 12.6a.7.7 0 0 1 0-1.2l7.5-5.6a.7.7 0 0 1 1.1.6z"/><path d="M6.5 6v12"/></svg>
           </button>
           <button id="play" type="button" class="play-button" aria-label="Play" disabled>
-            <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>
-            <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+            <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M8 6.2v11.6a.8.8 0 0 0 1.2.7l9.4-5.8a.8.8 0 0 0 0-1.4L9.2 5.5A.8.8 0 0 0 8 6.2z"/></svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="6.5" y="5.5" width="4" height="13" rx="1.2"/><rect class="fill" x="13.5" y="5.5" width="4" height="13" rx="1.2"/></svg>
           </button>
-          <button id="next" type="button" class="icon-button" aria-label="Next song" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5.5v13l9-6.5z" /><path d="M18 5v14" /></svg>
+          <button id="next" type="button" class="icon-button large" aria-label="Next song" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M7 6.4v11.2a.7.7 0 0 0 1.1.6l7.5-5.6a.7.7 0 0 0 0-1.2L8.1 5.8a.7.7 0 0 0-1.1.6z"/><path d="M17.5 6v12"/></svg>
           </button>
         </div>
       </div>
 
       <div id="share-controls" class="share-controls" hidden>
-        <p id="share-status" role="status" class="hint">Plays other apps on every guest phone. Some apps block this.</p>
+        <p id="share-status" role="status" class="hint">Plays other apps on every friend's phone. Some apps block this.</p>
         <button id="share" type="button" class="primary">Start sharing</button>
       </div>
 
       <div class="volume">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 3.5v-11L8 10z"/></svg>
         <input id="volume" class="slider" type="range" min="0" max="100" value="100" step="1" aria-label="Volume on every phone">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></svg>
         <output id="volume-value" for="volume" class="numbers">100%</output>
       </div>
     </section>
+  </div>
 
-    <section class="card" data-panel="music">
-      <div class="card-heading">
-        <h2>Up next</h2>
-        <p class="hint">Drag to reorder</p>
+  <!-- Song actions -->
+  <div id="song-menu" class="menu" role="menu" hidden>
+    <button type="button" role="menuitem" data-action="play">Play now</button>
+    <button type="button" role="menuitem" data-action="queue">Add to Up next</button>
+    <button type="button" role="menuitem" data-action="remove" class="danger">Remove from library</button>
+  </div>
+
+  <!-- Settings -->
+  <div id="settings-layer" class="sheet-layer" hidden>
+    <div class="scrim"></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <span class="grabber" aria-hidden="true"></span>
+      <h2 id="settings-title" class="sheet-title">Settings</h2>
+      <div class="setting">
+        <p class="setting-name">Appearance</p>
+        <div id="theme-choice" class="segmented three" role="group" aria-label="Appearance">
+          <span class="segmented-thumb" aria-hidden="true"></span>
+          <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+          <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+        </div>
       </div>
-      <ul id="queue" class="queue"></ul>
-      <p id="queue-empty" class="hint">Queue songs from your library below.</p>
-    </section>
-
-    <section id="party-card" class="card party-card" data-panel="control" hidden>
-      <p class="eyebrow">Your party</p>
-      <p class="party-count"><span id="party-guests" class="numbers">0</span> <span id="party-guests-label">guests listening</span></p>
-      <p id="party-address" class="hint numbers"></p>
-      <div class="party-actions">
-        <button id="show-qr" type="button" class="secondary">Show QR</button>
-        <button id="end-party" type="button" class="hold-button">
-          <span class="hold-fill" aria-hidden="true"></span>
-          <span class="hold-label">Hold to end party</span>
-        </button>
+      <div class="setting">
+        <p class="setting-name">Sync mode</p>
+        <div id="sync-default" class="segmented" role="group" aria-label="Sync mode">
+          <span class="segmented-thumb" aria-hidden="true"></span>
+          <button type="button" data-profile="quick" aria-pressed="true">Quick</button>
+          <button type="button" data-profile="deep" aria-pressed="false">Deep</button>
+        </div>
+        <p class="hint">Quick takes about 10 seconds per phone. Deep takes about 25 and copes with noisy rooms.</p>
       </div>
-    </section>
-
-    <section class="card" data-panel="control">
-      <div class="card-heading">
-        <h2>Guests</h2>
-        <button id="calibrate-all" type="button" class="primary small">Calibrate all</button>
+      <div class="setting">
+        <label for="host-trim" class="setting-name split">This phone's delay when sharing <output id="host-trim-value" for="host-trim" class="numbers">0 ms</output></label>
+        <input id="host-trim" class="slider" type="range" min="-300" max="300" step="5" value="0">
+        <p class="hint">Only for Phone audio. If this phone sounds early or late compared with friends, slide until they match.</p>
       </div>
-      <div id="guest-list" class="tracks"></div>
-      <div id="guests-empty" class="empty-state" hidden>
-        <p>No guests yet. Show friends your QR code to get started.</p>
+      <button id="how-it-works" type="button" class="list-button">How Huddle works <span aria-hidden="true">›</span></button>
+      <p class="about">Huddle 1.0 · made for small rooms and loud friends</p>
+    </section>
+  </div>
+
+  <!-- Calibration -->
+  <div id="calibration-sheet" class="sheet-layer" hidden>
+    <div class="scrim"></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <span class="grabber" aria-hidden="true"></span>
+      <h2 id="sheet-title" class="sheet-title">Sync everyone</h2>
+      <p id="sheet-hint" class="hint">Turn every friend's phone to full volume, then set them in a half circle about 30 cm from this phone.</p>
+      <div id="sync-mode" class="segmented sync-mode" role="group" aria-label="Sync mode">
+        <span class="segmented-thumb" aria-hidden="true"></span>
+        <button id="mode-quick" type="button" aria-pressed="true"><span>Quick</span><span class="mode-time">~10 s each</span></button>
+        <button id="mode-deep" type="button" aria-pressed="false"><span>Deep</span><span class="mode-time">~25 s each</span></button>
       </div>
-      <p id="calibrate-status" role="status" class="hint"></p>
-    </section>
-
-    <section class="card" data-panel="music">
-      <h2>Library</h2>
-      <div id="tracks" class="tracks"></div>
-      <label class="secondary upload">
-        Add song
-        <input id="upload" type="file" accept="audio/*">
-      </label>
-      <p id="upload-status" role="status" class="hint"></p>
-    </section>
-  </main>
-
-  <div id="calibration-sheet" class="sheet-layer" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
-    <div class="sheet-scrim"></div>
-    <section class="sheet">
-      <h2 id="sheet-title">Calibrate all phones</h2>
-      <p id="sheet-hint" class="hint">Turn every guest phone to full volume, then place them in a half circle facing the host, about 30 cm away.</p>
-      <svg id="placement" class="placement" role="img" aria-label="Host phone in the middle, guest phones in a half circle around it"></svg>
+      <svg id="placement" class="placement" role="img" aria-label="This phone in the middle, friends' phones in a half circle around it"></svg>
       <p id="sheet-status" role="status" class="sheet-status">Ready when you are.</p>
       <div class="sheet-actions">
         <button id="sheet-close" type="button" class="secondary">Close</button>

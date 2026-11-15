@@ -12,3 +12,6 @@ for (const file of files) {
   copyFileSync(join(root, file), join(target, file.split('/').at(-1)));
 }
 copyFileSync(join(root, 'music', 'Sync test clicks.wav'), join(target, 'Sync test clicks.wav'));
+for (const font of ['sans-400', 'sans-500', 'sans-600', 'serif-italic']) {
+  copyFileSync(join(root, 'public', 'fonts', `${font}.woff2`), join(target, `${font}.woff2`));
+}

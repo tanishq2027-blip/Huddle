@@ -1,6 +1,6 @@
-import { StyleSheet, Text, View } from 'react-native';
-import { PressableScale } from './PressableScale';
-import { colors } from './theme';
+import { Text, View } from 'react-native';
+import { makeStyles, type } from './theme';
+import { Button, ThemeToggle } from './ui';
 
 type Props = {
   joined: boolean;
@@ -9,46 +9,47 @@ type Props = {
   onIntro: () => void;
 };
 
-/** The Control tab for a guest: the party is controlled from the host's phone. */
+/** The Party tab for a guest: the music itself is run from the host's phone. */
 export function GuestHome({ joined, onHost, onLeave, onIntro }: Props) {
+  const styles = useStyles();
   return (
     <View style={styles.screen}>
-      <Text style={styles.eyebrow}>{joined ? 'You are a guest' : 'Not in a party'}</Text>
-      <Text style={styles.title} accessibilityRole="header">
-        {joined ? 'The host is in control' : 'Scan to join a party'}
-      </Text>
-      <Text style={styles.body}>
-        {joined
-          ? 'Music, volume and calibration are run from the host\'s phone. Your sound plays on the Listen tab.'
-          : 'Open the Listen tab and scan the QR code on the host\'s phone.'}
-      </Text>
+      <View style={styles.top}>
+        <Text style={styles.heading} accessibilityRole="header">Party</Text>
+        <ThemeToggle />
+      </View>
+      <View style={styles.middle}>
+        <View style={[styles.chip, joined && styles.chipOn]}>
+          <View style={[styles.dot, joined && styles.dotOn]} />
+          <Text style={styles.chipLabel}>{joined ? 'You\'re in' : 'Not in a party yet'}</Text>
+        </View>
+        <Text style={styles.title}>{joined ? 'The host has the controls' : 'Scan to join a party'}</Text>
+        <Text style={styles.body}>
+          {joined
+            ? 'Songs, volume and syncing are run from the host\'s phone. Your sound plays on the Listen tab.'
+            : 'Open Listen and scan the code on your friend\'s phone.'}
+        </Text>
+      </View>
       <View style={styles.actions}>
-        {joined && (
-          <PressableScale accessibilityRole="button" onPress={onLeave} style={styles.secondary}>
-            <Text style={styles.secondaryLabel}>Leave party</Text>
-          </PressableScale>
-        )}
-        <PressableScale accessibilityRole="button" onPress={onHost} style={styles.primary}>
-          <Text style={styles.primaryLabel}>Host my own party</Text>
-        </PressableScale>
-        <PressableScale accessibilityRole="button" onPress={onIntro} style={styles.link}>
-          <Text style={styles.linkLabel}>How Huddle works</Text>
-        </PressableScale>
+        {joined && <Button kind="secondary" label="Leave party" onPress={onLeave} />}
+        <Button label="Host my own party" onPress={onHost} />
+        <Button kind="plain" label="How Huddle works" onPress={onIntro} />
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: 24, justifyContent: 'center', gap: 14 },
-  eyebrow: { color: colors.lime, fontSize: 13, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase' },
-  title: { color: colors.text, fontSize: 38, lineHeight: 42, fontWeight: '800', letterSpacing: -1.1 },
-  body: { color: colors.muted, fontSize: 17, lineHeight: 25 },
-  actions: { gap: 10, marginTop: 16 },
-  primary: { minHeight: 56, borderRadius: 16, backgroundColor: colors.lime, alignItems: 'center', justifyContent: 'center' },
-  primaryLabel: { color: colors.bg, fontSize: 17, fontWeight: '800' },
-  secondary: { minHeight: 56, borderRadius: 16, backgroundColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  secondaryLabel: { color: colors.text, fontSize: 17, fontWeight: '700' },
-  link: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  linkLabel: { color: colors.muted, fontSize: 16, fontWeight: '600', textDecorationLine: 'underline' },
-});
+const useStyles = makeStyles((c) => ({
+  screen: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 20, paddingBottom: 16 },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 16, marginRight: -8 },
+  heading: { ...type.largeTitle, color: c.text },
+  middle: { flex: 1, justifyContent: 'center', gap: 12 },
+  chip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.surface2 },
+  chipOn: { backgroundColor: c.accentSoft },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.text3 },
+  dotOn: { backgroundColor: c.success },
+  chipLabel: { ...type.subhead, color: c.text },
+  title: { ...type.title, color: c.text },
+  body: { ...type.body, color: c.text2 },
+  actions: { gap: 10 },
+}));

@@ -1,16 +1,11 @@
-import {
-  CHIRP_COUNT,
-  CHIRP_PERIOD_MS,
-  GUEST_CHIRP,
-  GUEST_CHIRP_DELAY_MS,
-  HOST_CHIRP,
-  makeChirp,
-} from '../shared/calibration.ts';
+import { calibrationSounds, PROFILES } from '../shared/calibration.ts';
 import { median } from '../shared/clock.ts';
-import type { PlayState } from '../shared/protocol.ts';
+import type { PlayState, VibeMode } from '../shared/protocol.ts';
 import { audioTimeFor, playChirps, trackAudioClock } from './audio-clock.ts';
 import { connect, deviceName } from './connection.ts';
 import { swapText } from './motion.ts';
+import { createSheet } from './sheet.ts';
+import { initTheme, toggleTheme } from './theme.ts';
 
 const MIN_SCHEDULE_AHEAD_S = 0.15;
 const RESYNC_THRESHOLD_MS = 40;
@@ -28,6 +23,18 @@ const LIVE_LEAD_MS = 500;
 const ORB_ATTACK = 0.45;
 const ORB_RELEASE = 0.08;
 const VOLUME_GLIDE_S = 0.08;
+/** Flashing faster than three times a second can trigger seizures, so beats closer than this are skipped. */
+const MIN_FLASH_GAP_MS = 334;
+const FLASH_DECAY = 0.88;
+const ONSET_RISE = 1.6;
+const ONSET_FLOOR = 0.2;
+const AVERAGE_FOLLOW = 0.02;
+const TORCH_ON_MS = 70;
+const VIBE_NOTES: Record<VibeMode, string> = {
+  lights: 'Every phone glows with the beat. Flashes are limited to 3 a second.',
+  torch: 'Your flashlight blinks on the beat; guests get the light show. Limited to 3 a second.',
+  nowplaying: 'Big enough to read from across the room.',
+};
 
 const joinView = document.querySelector<HTMLElement>('#join')!;
 const playerView = document.querySelector<HTMLElement>('#player')!;
@@ -46,6 +53,22 @@ const hostQr = document.querySelector<HTMLElement>('#host-qr')!;
 const hostLink = document.querySelector<HTMLElement>('#host-link')!;
 const hostGuests = document.querySelector<HTMLElement>('#host-guests')!;
 const overlay = document.querySelector<HTMLElement>('#calibration-overlay')!;
+const vibe = document.querySelector<HTMLElement>('#vibe')!;
+const vibeModes = document.querySelector<HTMLElement>('.vibe-modes')!;
+const vibeNote = document.querySelector<HTMLElement>('#vibe-note')!;
+const nowPlaying = document.querySelector<HTMLElement>('#now-playing')!;
+const npStatus = document.querySelector<HTMLElement>('#np-status')!;
+const npTitle = document.querySelector<HTMLElement>('#np-title')!;
+const npFill = document.querySelector<HTMLElement>('#np-fill')!;
+const npElapsed = document.querySelector<HTMLElement>('#np-elapsed')!;
+const npLength = document.querySelector<HTMLElement>('#np-length')!;
+const lights = document.querySelector<HTMLElement>('#lights')!;
+const lightsGlow = document.querySelector<HTMLElement>('.lights-glow')!;
+const syncLabel = document.querySelector<HTMLElement>('#sync-label')!;
+const syncDot = document.querySelector<HTMLElement>('#sync-dot')!;
+const themeToggle = document.querySelector<HTMLButtonElement>('#theme-toggle')!;
+const timingSheet = createSheet(document.querySelector<HTMLElement>('#timing-layer')!);
+const lightsWhite = document.querySelector<HTMLElement>('.lights-white')!;
 const overlayTurn = document.querySelector<HTMLElement>('#calibration-turn')!;
 
 let state: PlayState | null = null;
@@ -70,11 +93,18 @@ let guestName = '';
 let orbLevel = 0;
 let masterGain: GainNode | null = null;
 let myGuestId: number | null = null;
+let averageLevel = 0;
+let flash = 0;
+let lastFlash = 0;
+let vibeMode: VibeMode = 'nowplaying';
 const isHostListener = new URLSearchParams(location.search).has('autojoin');
 
 const connection = connect({
   onState: (next) => {
+    // Shared audio floods the network, so clock readings from that time are re-taken.
+    if (state?.live && !next.live) connection.resync();
     state = next;
+    renderVibe(next);
     applyVolume();
     renderOverlay();
     if (isHostListener) {
@@ -96,20 +126,20 @@ const connection = connect({
     }
     renderStatus();
   },
-  onCalibrate: (startAt, role) => {
+  onCalibrate: (startAt, role, profile) => {
     const offset = connection.clockOffset();
     if (!context || !output || offset === null) return;
-    const delay = role === 'target' ? GUEST_CHIRP_DELAY_MS : 0;
-    const sweep = role === 'target' ? GUEST_CHIRP : HOST_CHIRP;
-    const times = Array.from({ length: CHIRP_COUNT }, (_, beat) =>
-      startAt + delay + beat * CHIRP_PERIOD_MS + nudgeMs);
-    playChirps(context, output, makeChirp(context.sampleRate, sweep), times, offset);
+    const { periodMs, guestDelayMs, count } = PROFILES[profile];
+    const sounds = calibrationSounds(profile, context.sampleRate);
+    const delay = role === 'target' ? guestDelayMs : 0;
+    const times = Array.from({ length: count }, (_, beat) => startAt + delay + beat * periodMs + nudgeMs);
+    playChirps(context, output, role === 'target' ? sounds.guest : sounds.host, times, offset);
     calibrating = true;
     renderStatus();
     setTimeout(() => {
       calibrating = false;
       renderStatus();
-    }, startAt - offset - performance.now() + CHIRP_COUNT * CHIRP_PERIOD_MS);
+    }, startAt - offset - performance.now() + count * periodMs);
   },
   onLiveAudio: (packet) => playLive(packet),
   onAdjust: (deltaMs) => {
@@ -266,7 +296,11 @@ function renderOverlay() {
 /** On the host's own phone, the Listen tab shows the code guests scan. */
 async function showHostInvite() {
   panel.hidden = true;
-  hostInvite.hidden = false;
+  vibe.hidden = false;
+  vibeModes.addEventListener('click', (event) => {
+    const mode = (event.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.mode as VibeMode | undefined;
+    if (mode) connection.send({ type: 'vibe', mode });
+  });
   const info: { url: string; qr: string } = await (await fetch('/api/info')).json();
   hostQr.innerHTML = info.qr;
   hostLink.textContent = info.url;
@@ -306,15 +340,33 @@ function checkDrift() {
   driftReadings = [...driftReadings, errorMs].slice(-DRIFT_READINGS);
   const drift = median(driftReadings);
   timingText.textContent = `${drift >= 0 ? '+' : ''}${drift.toFixed(0)} ms`;
+  lastDrift = drift;
+  renderSyncPill();
   if (driftReadings.length < DRIFT_READINGS) return;
   if (Math.abs(drift) > RESYNC_THRESHOLD_MS && scheduledKey) schedule(scheduledKey);
   else if (Math.abs(drift) > SOFT_CORRECTION_MS) setRate(1 + Math.sign(drift) * SOFT_RATE_STEP);
   else setRate(1);
 }
 
+let lastDrift: number | null = null;
+
+/** The pill at the top: one glance tells you whether this phone is with the others. */
+function renderSyncPill() {
+  const playing = Boolean(state?.playing && source);
+  const label = !connected ? 'Reconnecting'
+    : calibrating ? 'Syncing'
+    : state?.live ? 'Live'
+    : playing && lastDrift !== null && Math.abs(lastDrift) <= RESYNC_THRESHOLD_MS ? 'In sync'
+    : playing ? 'Catching up'
+    : 'Connected';
+  syncLabel.textContent = label;
+  syncDot.classList.toggle('offline', !connected);
+}
+
 function renderStatus() {
-  swapText(trackName, state?.live ? 'Live audio' : state?.track?.replace(/\.[^.]+$/, '') ?? 'No song yet');
+  swapText(trackName, state?.live ? 'Live audio' : state?.track?.replace(/\.[^.]+$/, '') ?? 'No song yet', { blur: true });
   swapText(statusText, statusMessage());
+  renderSyncPill();
 }
 
 function statusMessage(): string {
@@ -335,8 +387,67 @@ function animateOrb() {
     // Rises quickly with the beat, then settles slowly, like a real speaker cone.
     orbLevel += (peak - orbLevel) * (peak > orbLevel ? ORB_ATTACK : ORB_RELEASE);
     orb.style.setProperty('--level', orbLevel.toFixed(3));
+    animateLights(peak);
   }
+  if (isHostListener && vibeMode === 'nowplaying') renderNowPlaying();
   requestAnimationFrame(animateOrb);
+}
+
+/**
+ * Every phone reacts to its own synced audio, so the light show lines up across the room
+ * without any extra messages. A beat is a sudden rise above the recent average.
+ */
+function animateLights(peak: number) {
+  averageLevel += (peak - averageLevel) * AVERAGE_FOLLOW;
+  const now = performance.now();
+  const lightsOn = (vibeMode === 'lights' || vibeMode === 'torch') && Boolean(state?.playing || state?.live);
+  const onset = peak > ONSET_FLOOR && peak > averageLevel * ONSET_RISE && now - lastFlash > MIN_FLASH_GAP_MS;
+  if (onset && lightsOn) {
+    lastFlash = now;
+    flash = 1;
+    if (isHostListener && vibeMode === 'torch') {
+      window.ReactNativeWebView?.postMessage('torch-on');
+      setTimeout(() => window.ReactNativeWebView?.postMessage('torch-off'), TORCH_ON_MS);
+    }
+  }
+  flash *= FLASH_DECAY;
+  lights.classList.toggle('on', lightsOn);
+  if (!lightsOn) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  lightsGlow.style.opacity = calm ? '0.5' : (0.25 + orbLevel * 0.45 + flash * 0.3).toFixed(3);
+  lightsWhite.style.opacity = calm ? '0' : (flash * 0.85).toFixed(3);
+}
+
+function formatTime(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function renderNowPlaying() {
+  const offset = connection.clockOffset();
+  if (!state) return;
+  const length = buffer && bufferTrack === state.track ? buffer.duration * 1000 : 0;
+  const position = state.playing && offset !== null ? performance.now() + offset - state.startAt : state.position;
+  const share = length ? Math.min(1, Math.max(0, position / length)) : 0;
+  npFill.style.transform = `scaleX(${share.toFixed(4)})`;
+  npElapsed.textContent = formatTime(position);
+  npLength.textContent = length ? formatTime(length) : '–:––';
+}
+
+/** The host's Vibe tab: pick a mode for the whole party. */
+function renderVibe(current: PlayState) {
+  vibeMode = current.vibe;
+  if (!isHostListener) return;
+  const index = ['lights', 'torch', 'nowplaying'].indexOf(current.vibe);
+  vibeModes.style.setProperty('--index', String(index));
+  for (const button of vibeModes.querySelectorAll<HTMLButtonElement>('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === current.vibe));
+  }
+  swapText(vibeNote, VIBE_NOTES[current.vibe]);
+  nowPlaying.hidden = current.vibe !== 'nowplaying';
+  swapText(npStatus, current.live ? 'Sharing phone audio' : current.playing ? 'Now playing' : 'Paused');
+  swapText(npTitle, current.live ? 'Phone audio' : current.track?.replace(/\.[^.]+$/, '') ?? 'No song yet', { blur: true });
+  window.ReactNativeWebView?.postMessage(current.vibe === 'nowplaying' ? 'bright-off' : 'bright-on');
 }
 
 function renderNudge() {
@@ -378,8 +489,7 @@ joinForm.addEventListener('submit', (event) => {
     joinView.hidden = true;
     playerView.hidden = false;
   };
-  if (document.startViewTransition) document.startViewTransition(showPlayer);
-  else showPlayer();
+  showPlayer();
   animateOrb();
   reconcile();
 });
@@ -419,3 +529,7 @@ setInterval(() => {
   reconcile();
   checkDrift();
 }, 1000);
+
+initTheme();
+themeToggle.addEventListener('click', () => toggleTheme(themeToggle));
+document.querySelector<HTMLButtonElement>('#timing-open')!.addEventListener('click', () => timingSheet.open());

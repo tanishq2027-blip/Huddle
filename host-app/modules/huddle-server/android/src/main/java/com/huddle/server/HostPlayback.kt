@@ -22,7 +22,7 @@ private class Chunk(val capturedAt: Double, val pcm: ShortArray)
  */
 class HostPlayback(
   private val sampleRate: Int,
-  private val delayMs: Double,
+  private val delayMs: () -> Double,
   private val now: () -> Double,
 ) {
   private val chunks = LinkedBlockingQueue<Chunk>()
@@ -81,7 +81,7 @@ class HostPlayback(
   }
 
   private fun playNext(chunk: Chunk) {
-    val target = chunk.capturedAt + delayMs
+    val target = chunk.capturedAt + delayMs()
     var wait = target - (now() + pendingMs())
     while (wait > 0 && running) {
       Thread.sleep(POLL_MS)

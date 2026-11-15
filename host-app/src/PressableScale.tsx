@@ -6,13 +6,13 @@ import { pressSpring } from './theme';
 
 type Props = Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; children: ReactNode };
 
-/** Shrinks the moment a finger lands, then springs back on release. */
+/** Shrinks slightly the moment a finger lands, then springs back on release. */
 export function PressableScale({ style, children, ...props }: Props) {
   const scale = useRef(new Animated.Value(1)).current;
   const pressTo = (toValue: number) => Animated.spring(scale, { toValue, ...pressSpring }).start();
 
   return (
-    <Pressable {...props} onPressIn={() => pressTo(0.96)} onPressOut={() => pressTo(1)}>
+    <Pressable {...props} onPressIn={() => pressTo(0.97)} onPressOut={() => pressTo(1)}>
       <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
   );

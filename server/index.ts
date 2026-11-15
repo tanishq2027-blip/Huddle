@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, Guest, PlayState, ServerMessage } from '../shared/protocol.ts';
+import { goNext, goPrevious, removeTrack, select } from '../shared/playlist.ts';
 import { createClickTrack } from './click-track.ts';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -35,6 +36,10 @@ const STATIC_FILES: Record<string, [string, string]> = {
   '/style.css': ['public/style.css', 'text/css; charset=utf-8'],
   '/build/guest.js': ['public/build/guest.js', 'text/javascript; charset=utf-8'],
   '/build/host.js': ['public/build/host.js', 'text/javascript; charset=utf-8'],
+  '/fonts/sans-400.woff2': ['public/fonts/sans-400.woff2', 'font/woff2'],
+  '/fonts/sans-500.woff2': ['public/fonts/sans-500.woff2', 'font/woff2'],
+  '/fonts/sans-600.woff2': ['public/fonts/sans-600.woff2', 'font/woff2'],
+  '/fonts/serif-italic.woff2': ['public/fonts/serif-italic.woff2', 'font/woff2'],
 };
 
 mkdirSync(MUSIC_DIR, { recursive: true });
@@ -56,12 +61,15 @@ const state: PlayState = {
   startAt: 0,
   position: 0,
   volume: 1,
+  hostTrim: 0,
+  vibe: 'nowplaying',
   calibration: { active: false, guestId: null },
   live: false,
   liveSilent: false,
   guests: 0,
   guestList: [],
   queue: [],
+  history: [],
 };
 
 function lanAddresses(): string[] {
@@ -122,6 +130,11 @@ const server = createServer((request, response) => {
       .catch(() => send(response, 500, 'Could not create the QR code'));
     return;
   }
+  if (url.pathname === '/api/track-size') {
+    const name = url.searchParams.get('name') ?? '';
+    if (!listTracks().includes(name)) return send(response, 404, 'Not found');
+    return send(response, 200, JSON.stringify({ size: statSync(join(MUSIC_DIR, name)).size }), 'application/json');
+  }
   if (url.pathname.startsWith('/audio/')) {
     const name = decodeURIComponent(url.pathname.slice('/audio/'.length));
     if (!listTracks().includes(name)) return send(response, 404, 'Not found');
@@ -177,15 +190,14 @@ function pausedAt(position: number) {
   state.playing = false;
 }
 
-/** Moves to the next queued song, or stops at the start of the current one. */
+/** Moves to the next song (Up next first, then the library), or stops after the last one. */
 function advance() {
-  const next = state.queue.shift();
-  if (next) {
-    state.track = next;
-    startFrom(0);
-  } else {
-    pausedAt(0);
-  }
+  if (goNext(state, listTracks())) startFrom(0);
+  else pausedAt(0);
+}
+
+function currentPosition(): number {
+  return state.playing ? Math.max(0, now() - state.startAt) : state.position;
 }
 
 function sendToGuest(guestId: number, message: ServerMessage) {
@@ -196,21 +208,37 @@ function sendToGuest(guestId: number, message: ServerMessage) {
 
 function handleHostCommand(message: ClientMessage) {
   if (message.type === 'calibrate') {
-    return sendToGuest(message.guestId, { type: 'calibrate', startAt: message.startAt, role: message.role });
+    const { startAt, role, profile } = message;
+    return sendToGuest(message.guestId, { type: 'calibrate', startAt, role, profile });
   }
   if (message.type === 'adjust') {
     return sendToGuest(message.guestId, { type: 'adjust', deltaMs: message.deltaMs });
   }
   if (message.type === 'select' && listTracks().includes(message.track)) {
-    state.track = message.track;
+    select(state, message.track);
     if (state.playing) startFrom(0);
     else pausedAt(0);
   } else if (message.type === 'enqueue' && listTracks().includes(message.track)) {
     state.queue.push(message.track);
   } else if (message.type === 'dequeue') {
     state.queue.splice(message.index, 1);
-  } else if (message.type === 'next' && state.queue.length) {
-    advance();
+  } else if (message.type === 'next' && state.track && !state.live) {
+    const wasPlaying = state.playing;
+    if (!goNext(state, listTracks())) return;
+    if (wasPlaying) startFrom(0);
+    else pausedAt(0);
+  } else if (message.type === 'previous' && state.track && !state.live) {
+    const wasPlaying = state.playing;
+    goPrevious(state, currentPosition());
+    if (wasPlaying) startFrom(0);
+    else pausedAt(0);
+  } else if (message.type === 'remove-track' && listTracks().includes(message.track)) {
+    const wasPlaying = state.playing;
+    const outcome = removeTrack(state, message.track, listTracks());
+    rmSync(join(MUSIC_DIR, basename(message.track)), { force: true });
+    if (outcome === 'switched' && wasPlaying) startFrom(0);
+    else if (outcome !== 'none') pausedAt(0);
+    broadcast({ type: 'tracks', tracks: listTracks() });
   } else if (message.type === 'play' && state.track && !state.playing) {
     startFrom(state.position);
   } else if (message.type === 'pause' && state.playing) {
@@ -223,6 +251,10 @@ function handleHostCommand(message: ClientMessage) {
     const { from, to } = message;
     if (!state.queue[from] || !state.queue[to]) return;
     state.queue.splice(to, 0, ...state.queue.splice(from, 1));
+  } else if (message.type === 'vibe' && ['lights', 'torch', 'nowplaying'].includes(message.mode)) {
+    state.vibe = message.mode;
+  } else if (message.type === 'host-trim') {
+    state.hostTrim = Math.min(300, Math.max(-300, message.ms));
   } else if (message.type === 'volume') {
     state.volume = Math.min(1, Math.max(0, message.level));
   } else if (message.type === 'calibration-status') {

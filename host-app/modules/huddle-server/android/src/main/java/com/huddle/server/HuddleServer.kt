@@ -15,9 +15,10 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Timer
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.concurrent.fixedRateTimer
 
 private const val PORT = 8080
@@ -26,6 +27,11 @@ private const val SOCKET_TIMEOUT_MS = 30000
 /** Gives every guest time to receive the state and schedule the same start. */
 private const val START_LEAD_MS = 2000.0
 private const val MAX_NAME_LENGTH = 20
+private const val MAX_HOST_TRIM_MS = 300.0
+private const val HISTORY_LIMIT = 50
+/** Past this point Previous restarts the song instead of going back. */
+private const val RESTART_AFTER_MS = 3000.0
+private val VIBE_MODES = setOf("lights", "torch", "nowplaying")
 /** Removes guests whose phones vanished without closing the connection. */
 private const val GUEST_SILENCE_LIMIT_MS = 15000.0
 private const val CLICK_TRACK = "Sync test clicks.wav"
@@ -37,13 +43,18 @@ private val AUDIO_TYPES = mapOf(
   "flac" to "audio/flac",
   "ogg" to "audio/ogg",
 )
-private const val MAX_QUEUED_LIVE_PACKETS = 20
+/** About 0.4 s of audio; anything older would arrive too late for the guest to play. */
+private const val MAX_QUEUED_LIVE_PACKETS = 4
 private val STATIC_FILES = mapOf(
   "/" to Pair("web/guest.html", "text/html; charset=utf-8"),
   "/host" to Pair("web/host.html", "text/html; charset=utf-8"),
   "/style.css" to Pair("web/style.css", "text/css; charset=utf-8"),
   "/build/guest.js" to Pair("web/guest.js", "text/javascript; charset=utf-8"),
   "/build/host.js" to Pair("web/host.js", "text/javascript; charset=utf-8"),
+  "/fonts/sans-400.woff2" to Pair("web/sans-400.woff2", "font/woff2"),
+  "/fonts/sans-500.woff2" to Pair("web/sans-500.woff2", "font/woff2"),
+  "/fonts/sans-600.woff2" to Pair("web/sans-600.woff2", "font/woff2"),
+  "/fonts/serif-italic.woff2" to Pair("web/serif-italic.woff2", "font/woff2")
 )
 
 private data class Guest(val id: Int, val name: String, val device: String)
@@ -56,6 +67,8 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
   private val peers = LinkedHashSet<Peer>()
   private val guests = LinkedHashMap<Peer, Guest>()
   private val queue = ArrayList<String>()
+  /** Songs played before the current one, oldest first (see shared/playlist.ts). */
+  private val history = ArrayList<String>()
   private var track: String? = null
   private var playing = false
   private var startAt = 0.0
@@ -65,6 +78,10 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
   private var volume = 1.0
   private var calibratingGuest: Int? = null
   private var calibrationActive = false
+  /** Extra delay (ms) for the host's own copy of shared audio, set by ear. */
+  @Volatile var hostTrimMs = 0.0
+    private set
+  private var vibe = "nowplaying"
   private var nextGuestId = 1
   private var watchdog: Timer? = null
 
@@ -122,6 +139,7 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
         session.method == Method.POST && path == "/api/calibration-recording" -> handleRecording(session)
         session.method != Method.GET -> text(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed")
         path == "/api/info" -> handleInfo()
+        path == "/api/track-size" -> handleTrackSize(session.parameters["name"]?.firstOrNull() ?: "")
         path.startsWith("/audio/") -> handleAudio(path.removePrefix("/audio/"))
         path == "/host" && !isLoopback(session.remoteIpAddress) ->
           text(Response.Status.FORBIDDEN, "Open the host page in the Huddle app.")
@@ -147,6 +165,13 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
     val file = File(musicDir, name)
     val type = AUDIO_TYPES.getValue(name.substringAfterLast('.').lowercase())
     return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, type, file.inputStream(), file.length())
+  }
+
+  /** Lets the host page show each song's bitrate without downloading it. */
+  private fun handleTrackSize(name: String): Response {
+    if (name !in listTracks()) return text(Response.Status.NOT_FOUND, "Not found")
+    val body = JSONObject().put("size", File(musicDir, name).length()).toString()
+    return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json", body)
   }
 
   private fun handleInfo(): Response {
@@ -222,7 +247,10 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
       .put("guests", guests.size)
       .put("guestList", guestList)
       .put("queue", JSONArray(queue))
+      .put("history", JSONArray(history))
       .put("volume", volume)
+      .put("hostTrim", hostTrimMs)
+      .put("vibe", vibe)
       .put(
         "calibration",
         JSONObject().put("active", calibrationActive).put("guestId", calibratingGuest ?: JSONObject.NULL),
@@ -272,15 +300,62 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
     playing = false
   }
 
-  /** Moves to the next queued song, or stops at the start of the current one. */
-  private fun advance() {
-    if (queue.isNotEmpty()) {
-      track = queue.removeAt(0)
-      startFrom(0.0)
-    } else {
-      pausedAt(0.0)
-    }
+  // Playlist rules: a mirror of shared/playlist.ts, which has the tests.
+
+  private fun remember(played: String?) {
+    if (played == null || history.lastOrNull() == played) return
+    history.add(played)
+    while (history.size > HISTORY_LIMIT) history.removeAt(0)
   }
+
+  private fun followingInLibrary(current: String?, library: List<String>): String? {
+    if (library.isEmpty()) return null
+    if (current == null) return library.first()
+    val index = library.indexOf(current)
+    return if (index >= 0) library.getOrNull(index + 1) else null
+  }
+
+  /** Up next first, then the library in order. False after the last song. */
+  private fun goNext(): Boolean {
+    val next = if (queue.isNotEmpty()) queue.removeAt(0) else followingInLibrary(track, listTracks())
+    if (next == null) return false
+    remember(track)
+    track = next
+    return true
+  }
+
+  /** Restarts after a few seconds of play; otherwise steps back through history. */
+  private fun goPrevious(positionMs: Double) {
+    if (positionMs > RESTART_AFTER_MS || history.isEmpty()) return
+    val previous = history.removeAt(history.size - 1)
+    track?.let { queue.add(0, it) }
+    track = previous
+  }
+
+  private fun selectTrack(requested: String) {
+    if (requested == track) return
+    remember(track)
+    track = requested
+  }
+
+  /** Returns "switched", "cleared" or "none", like removeTrack in shared/playlist.ts. */
+  private fun removeFromPlaylist(removed: String, library: List<String>): String {
+    queue.removeAll { it == removed }
+    history.removeAll { it == removed }
+    if (track != removed) return "none"
+    val rest = library.filter { it != removed }
+    val next = (if (queue.isNotEmpty()) queue.removeAt(0) else null)
+      ?: followingInLibrary(removed, library) ?: rest.firstOrNull()
+    track = if (next == removed) null else next
+    return if (track != null) "switched" else "cleared"
+  }
+
+  /** Moves to the next song (Up next first, then the library), or stops after the last one. */
+  private fun advance() {
+    if (goNext()) startFrom(0.0) else pausedAt(0.0)
+  }
+
+  private fun currentPosition() = if (playing) maxOf(0.0, now() - startAt) else position
 
   private fun uniqueName(name: String): String {
     val taken = guests.values.map { it.name }.toSet()
@@ -300,22 +375,40 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
       val forward = JSONObject().put("type", "calibrate")
         .put("startAt", message.getDouble("startAt"))
         .put("role", message.getString("role"))
+        .put("profile", message.optString("profile", "deep"))
       return sendToGuest(message.getInt("guestId"), forward)
     }
     if (type == "adjust") {
       val forward = JSONObject().put("type", "adjust").put("deltaMs", message.getDouble("deltaMs"))
       return sendToGuest(message.getInt("guestId"), forward)
     }
+    var tracksChanged = false
     synchronized(lock) {
       val requested = message.optString("track")
       when {
         type == "select" && requested in listTracks() -> {
-          track = requested
+          selectTrack(requested)
           if (playing) startFrom(0.0) else pausedAt(0.0)
         }
         type == "enqueue" && requested in listTracks() -> queue.add(requested)
         type == "dequeue" -> message.getInt("index").takeIf { it in queue.indices }?.let { queue.removeAt(it) }
-        type == "next" && queue.isNotEmpty() -> advance()
+        type == "next" && track != null && !live -> {
+          val wasPlaying = playing
+          if (!goNext()) return
+          if (wasPlaying) startFrom(0.0) else pausedAt(0.0)
+        }
+        type == "previous" && track != null && !live -> {
+          val wasPlaying = playing
+          goPrevious(currentPosition())
+          if (wasPlaying) startFrom(0.0) else pausedAt(0.0)
+        }
+        type == "remove-track" && requested in listTracks() -> {
+          val wasPlaying = playing
+          val outcome = removeFromPlaylist(requested, listTracks())
+          File(musicDir, File(requested).name).delete()
+          if (outcome == "switched" && wasPlaying) startFrom(0.0) else if (outcome != "none") pausedAt(0.0)
+          tracksChanged = true
+        }
         type == "play" && track != null && !playing && !live -> startFrom(position)
         type == "pause" && playing -> pausedAt(maxOf(0.0, now() - startAt))
         type == "restart" && track != null && !live -> startFrom(0.0)
@@ -330,6 +423,8 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
           queue.add(to, queue.removeAt(from))
         }
         type == "volume" -> volume = message.getDouble("level").coerceIn(0.0, 1.0)
+        type == "vibe" && message.optString("mode") in VIBE_MODES -> vibe = message.getString("mode")
+        type == "host-trim" -> hostTrimMs = message.getDouble("ms").coerceIn(-MAX_HOST_TRIM_MS, MAX_HOST_TRIM_MS)
         type == "calibration-status" -> {
           calibrationActive = message.getBoolean("active")
           calibratingGuest = if (message.isNull("guestId")) null else message.getInt("guestId")
@@ -337,6 +432,7 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
         else -> return
       }
     }
+    if (tracksChanged) broadcast(tracksMessage())
     publishState()
   }
 
@@ -356,36 +452,45 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
   private inner class Peer(handshake: IHTTPSession, private val canHost: Boolean) : WebSocket(handshake) {
     @Volatile var lastHeard = now()
 
-    private val sender = Executors.newSingleThreadExecutor()
-    private val queuedLive = AtomicInteger()
+    private val messages = ConcurrentLinkedQueue<() -> Unit>()
+    private val livePackets = ConcurrentLinkedQueue<ByteArray>()
+    private val wake = Semaphore(0)
+    @Volatile private var open = true
 
-    /** One writer per peer, so a slow phone can't hold up the others. */
-    private fun enqueue(action: () -> Unit) {
-      try {
-        sender.execute {
-          try {
-            action()
-          } catch (error: IOException) {
-            Log.w(TAG, "Could not reach a peer", error)
-          }
+    /**
+     * One writer per peer, so a slow phone can't hold up the others. Messages always go
+     * before shared audio: a clock reply stuck behind audio would make the guest think the
+     * host's clock is further away than it is, and throw every phone out of sync.
+     */
+    private val writer = thread(name = "HuddlePeer", isDaemon = true) {
+      while (open) {
+        wake.tryAcquire(1, TimeUnit.SECONDS)
+        try {
+          val message = messages.poll()
+          if (message != null) message() else livePackets.poll()?.let { send(it) }
+        } catch (error: IOException) {
+          Log.w(TAG, "Could not reach a peer", error)
         }
-      } catch (error: RejectedExecutionException) {
-        Log.d(TAG, "Peer already closed", error)
       }
+    }
+
+    private fun enqueue(action: () -> Unit) {
+      messages.add(action)
+      wake.release()
     }
 
     fun sendQuietly(message: String) = enqueue { send(message) }
 
+    /** The server time is read just before sending, so waiting in the queue can't skew it. */
+    fun sendPong(clientTime: Double) = enqueue {
+      send(JSONObject().put("type", "pong").put("clientTime", clientTime).put("serverTime", now()).toString())
+    }
+
+    /** Old audio is useless to a guest, so a backlog drops the oldest packets first. */
     fun sendLive(packet: ByteArray) {
-      if (queuedLive.get() >= MAX_QUEUED_LIVE_PACKETS) return
-      queuedLive.incrementAndGet()
-      enqueue {
-        try {
-          send(packet)
-        } finally {
-          queuedLive.decrementAndGet()
-        }
-      }
+      while (livePackets.size >= MAX_QUEUED_LIVE_PACKETS) livePackets.poll()
+      livePackets.add(packet)
+      wake.release()
     }
 
     override fun onOpen() {
@@ -393,7 +498,8 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
     }
 
     override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, initiatedByRemote: Boolean) {
-      sender.shutdown()
+      open = false
+      wake.release()
       val removed = synchronized(lock) {
         peers.remove(this)
         guests.remove(this)
@@ -412,12 +518,7 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
         return
       }
       when (val type = message.optString("type")) {
-        "ping" -> sendQuietly(
-          JSONObject().put("type", "pong")
-            .put("clientTime", message.getDouble("clientTime"))
-            .put("serverTime", now())
-            .toString(),
-        )
+        "ping" -> sendPong(message.getDouble("clientTime"))
         "hello" -> {
           sendQuietly(tracksMessage())
           publishState()

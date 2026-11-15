@@ -1,10 +1,9 @@
-import { CHIRP_COUNT, CHIRP_PERIOD_MS, GUEST_CHIRP_DELAY_MS, analyzeRecording, summarizeRuns } from '../shared/calibration.ts';
-import type { Measurement, RunSummary } from '../shared/calibration.ts';
+import { analyzeRecording, PROFILES, summarizeRuns } from '../shared/calibration.ts';
+import type { CalibrationProfile, Measurement, RunSummary } from '../shared/calibration.ts';
 import type { Connection } from './connection.ts';
 
 const LEAD_MS = 1000;
 const TAIL_MS = 700;
-const RUNS = 3;
 
 /** Records the room while both guests chirp, then returns how late the target was. */
 async function measure(
@@ -13,7 +12,9 @@ async function measure(
   targetId: number,
   audio: AudioContext,
   microphone: MediaStream,
+  profile: CalibrationProfile,
 ): Promise<Measurement> {
+  const { periodMs, guestDelayMs, count } = PROFILES[profile];
   const offset = connection.clockOffset();
   if (offset === null) throw new Error('The clock has not been measured yet');
   const startAt = performance.now() + offset + LEAD_MS;
@@ -26,9 +27,9 @@ async function measure(
   recorder.onaudioprocess = (event) => chunks.push(event.inputBuffer.getChannelData(0).slice());
   input.connect(recorder).connect(silence).connect(audio.destination);
 
-  connection.send({ type: 'calibrate', guestId: referenceId, startAt, role: 'reference' });
-  connection.send({ type: 'calibrate', guestId: targetId, startAt, role: 'target' });
-  await new Promise((resolve) => setTimeout(resolve, LEAD_MS + CHIRP_COUNT * CHIRP_PERIOD_MS + GUEST_CHIRP_DELAY_MS + TAIL_MS));
+  connection.send({ type: 'calibrate', guestId: referenceId, startAt, role: 'reference', profile });
+  connection.send({ type: 'calibrate', guestId: targetId, startAt, role: 'target', profile });
+  await new Promise((resolve) => setTimeout(resolve, LEAD_MS + count * periodMs + guestDelayMs + TAIL_MS));
   input.disconnect();
   recorder.disconnect();
 
@@ -39,7 +40,7 @@ async function measure(
     position += chunk.length;
   }
   void saveRecording(recording, audio.sampleRate);
-  return analyzeRecording(recording, audio.sampleRate);
+  return analyzeRecording(recording, audio.sampleRate, profile);
 }
 
 /** Keeps the latest recording on the laptop so a failed calibration can be inspected. */
@@ -52,7 +53,12 @@ async function saveRecording(recording: Float32Array, sampleRate: number) {
 }
 
 /** Measures several times and corrects the target once, only if the runs agree. */
-export async function calibrateGuest(connection: Connection, referenceId: number, targetId: number): Promise<RunSummary> {
+export async function calibrateGuest(
+  connection: Connection,
+  referenceId: number,
+  targetId: number,
+  profile: CalibrationProfile,
+): Promise<RunSummary> {
   const microphone = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   });
@@ -60,7 +66,9 @@ export async function calibrateGuest(connection: Connection, referenceId: number
   try {
     await audio.resume();
     const runs: Measurement[] = [];
-    for (let run = 0; run < RUNS; run++) runs.push(await measure(connection, referenceId, targetId, audio, microphone));
+    for (let run = 0; run < PROFILES[profile].runs; run++) {
+      runs.push(await measure(connection, referenceId, targetId, audio, microphone, profile));
+    }
     const summary = summarizeRuns(runs);
     if (summary.steady && summary.errorMs !== null) {
       connection.send({ type: 'adjust', guestId: targetId, deltaMs: -summary.errorMs });

@@ -3,54 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0B0B0F">
+  <meta name="theme-color" content="#FAF8F4">
   <title>Huddle</title>
+  <script>(function () { var c = window.__huddleTheme; try { c = c || localStorage.getItem('huddle-theme'); } catch (e) {} if (c !== 'light' && c !== 'dark') c = window.__huddleSystem || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = c; })();</script>
+  <link rel="preload" href="/fonts/sans-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/sans-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main class="guest">
     <section id="join" class="join view">
-      <h1>Huddle</h1>
-      <p>Your phone becomes part of the speaker.</p>
+      <svg class="join-mark" viewBox="0 0 52 52" aria-hidden="true">
+        <rect width="52" height="52" rx="16" fill="#F5C33B" stroke="none"/>
+        <circle cx="20" cy="26" r="8" fill="#1C1A16" stroke="none"/>
+        <circle cx="32" cy="26" r="8" fill="none" stroke="#1C1A16" stroke-width="3"/>
+      </svg>
+      <h1 class="join-title">Join the <em>party</em></h1>
+      <p class="lead">Your phone becomes one of the speakers.</p>
       <form id="join-form" class="join-form" novalidate>
         <label for="guest-name">Your name</label>
-        <input id="guest-name" type="text" maxlength="20" autocomplete="given-name" aria-describedby="name-error">
+        <input id="guest-name" class="field" type="text" maxlength="20" autocomplete="given-name" placeholder="So the host knows who's who" aria-describedby="name-error">
         <p id="name-error" role="alert" class="field-error"></p>
         <button id="join-button" type="submit" class="primary">Join</button>
       </form>
-      <small>Keep your screen on. On iPhone, turn off Silent Mode.</small>
+      <ul class="tips">
+        <li>Keep your screen on</li>
+        <li>iPhone: Silent Mode off</li>
+      </ul>
     </section>
 
     <section id="player" class="player view" hidden>
-      <div id="orb" class="orb" aria-hidden="true"></div>
-      <div id="host-invite" class="host-invite" hidden>
-        <p class="eyebrow">Your party</p>
-        <h1 class="invite-title">Scan to join</h1>
-        <div id="host-qr" class="qr big-qr" role="img" aria-label="QR code guests scan to join"></div>
-        <p id="host-link" class="numbers"></p>
-        <p id="host-guests" class="hint">No guests yet</p>
-        <p class="hint">Everyone must be on the same Wi-Fi or your hotspot.</p>
+      <div id="orb" class="pulse" aria-hidden="true"></div>
+      <header id="guest-top" class="guest-top">
+        <span class="status-pill"><span id="sync-dot" class="dot" aria-hidden="true"></span><span id="sync-label">Connecting</span></span>
+        <button id="theme-toggle" type="button" class="icon-button" aria-label="Switch light or dark">
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></svg>
+        </button>
+      </header>
+
+      <div id="vibe" class="vibe" hidden>
+        <div class="segmented vibe-modes" role="group" aria-label="Lights mode">
+          <span class="segmented-thumb" aria-hidden="true"></span>
+          <button type="button" data-mode="lights" aria-pressed="false">Lights</button>
+          <button type="button" data-mode="torch" aria-pressed="false">Torch</button>
+          <button type="button" data-mode="nowplaying" aria-pressed="true">Now playing</button>
+        </div>
+        <p id="vibe-note" class="hint vibe-note"></p>
+        <div id="now-playing" class="now-playing-big">
+          <p class="eyebrow" id="np-status">Paused</p>
+          <h1 id="np-title" class="np-title">No song yet</h1>
+          <div class="np-bar"><span id="np-fill"></span></div>
+          <p class="np-time"><span id="np-elapsed">0:00</span><span id="np-length">0:00</span></p>
+        </div>
       </div>
-      <div id="panel" class="panel">
-        <h1 id="track" class="track-title">No song yet</h1>
-        <p id="status" role="status">Waiting for the host</p>
-        <details>
-          <summary>Sounds out of sync?</summary>
-          <label for="nudge">Adjust this phone <output id="nudge-value" for="nudge">0 ms</output></label>
-          <input id="nudge" type="range" min="-500" max="500" step="1" value="0">
-          <p class="hint">Timing offset: <span id="timing" class="numbers">Waiting</span></p>
-        </details>
+
+      <div id="host-invite" class="host-invite" hidden>
+        <div id="host-qr" class="qr big-qr" role="img" aria-label="QR code friends scan to join"></div>
+        <p id="host-link" class="hint"></p>
+        <p id="host-guests" class="hint">No friends yet</p>
+      </div>
+
+      <div id="panel" class="listen">
+        <p class="eyebrow">Now playing</p>
+        <h1 id="track" class="listen-title">No song yet</h1>
+        <div class="listen-row">
+          <p id="status" role="status" class="status-text">Waiting for the host</p>
+          <button id="timing-open" type="button" class="pill-button small">Timing</button>
+        </div>
       </div>
     </section>
   </main>
 
+  <div id="timing-layer" class="sheet-layer" hidden>
+    <div class="scrim"></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="timing-title">
+      <span class="grabber" aria-hidden="true"></span>
+      <h2 id="timing-title" class="sheet-title">Sounds out of sync?</h2>
+      <p class="hint">The host can sync everyone automatically. If this phone still sounds early or late, nudge it here.</p>
+      <div class="setting">
+        <label for="nudge" class="setting-name split">This phone <output id="nudge-value" for="nudge" class="numbers">0 ms</output></label>
+        <input id="nudge" class="slider" type="range" min="-500" max="500" step="1" value="0">
+      </div>
+      <p class="caption">Measured offset: <span id="timing" class="numbers">Waiting</span></p>
+    </section>
+  </div>
+
+  <div id="lights" class="lights" aria-hidden="true"><span class="lights-glow"></span><span class="lights-white"></span></div>
+
   <div id="calibration-overlay" class="calibration-overlay" role="alertdialog" aria-labelledby="calibration-title" aria-hidden="true" inert>
     <div class="calibration-waves" aria-hidden="true">
       <span></span><span></span><span></span>
-      <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></svg>
+      <svg viewBox="0 0 24 24"><path d="M5 10v4h3l4 3.5v-11L8 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
     </div>
-    <h2 id="calibration-title">Please increase your volume to the maximum for calibration.</h2>
-    <p id="calibration-turn">Another phone is being calibrated. Your turn is coming.</p>
+    <p class="eyebrow">Syncing</p>
+    <h2 id="calibration-title">Turn your volume all the way up.</h2>
+    <p id="calibration-turn" class="hint">Another phone is syncing. Your turn is coming.</p>
   </div>
   <script type="module" src="/build/guest.js"></script>
 </body>

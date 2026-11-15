@@ -1,16 +1,18 @@
 import type { Guest, PlayState } from '../shared/protocol.ts';
+import { PROFILES } from '../shared/calibration.ts';
+import type { CalibrationProfile } from '../shared/calibration.ts';
+import { hasNext } from '../shared/playlist.ts';
 import { calibrateGuest } from './calibrate.ts';
 import { connect, HOST_DEVICES } from './connection.ts';
+import { icons } from './icons.ts';
 import { createEntranceTracker, leaveThen, swapText } from './motion.ts';
 import { drawPlacement } from './placement.ts';
 import type { CalibrationStatus } from './placement.ts';
 import { enableQueueDrag, isDraggingQueue } from './queue-drag.ts';
-
-declare global {
-  interface Window {
-    ReactNativeWebView?: { postMessage: (message: string) => void };
-  }
-}
+import { createSheet } from './sheet.ts';
+import { initTheme, onThemeChange, setTheme, toggleTheme } from './theme.ts';
+import type { ThemeChoice } from './theme.ts';
+import { flushToast, showToast } from './toast.ts';
 
 const AUDIO_EXTENSIONS: Record<string, string> = {
   'audio/mpeg': '.mp3',
@@ -26,49 +28,80 @@ const AUDIO_EXTENSIONS: Record<string, string> = {
 const SEEK_STEPS = 1000;
 /** Volume changes are sent at most this often while dragging. */
 const VOLUME_SEND_MS = 80;
+const PROFILE_KEY = 'huddle-sync-profile';
+/** A queue row swiped this far (share of its width), or flicked, is removed. */
+const SWIPE_REMOVE_SHARE = 0.35;
+const SWIPE_VELOCITY = 0.11;
+/** Pastel tiles for songs and friends, picked by name so each keeps its colour. */
+const TINTS = 4;
 const inApp = Boolean(window.ReactNativeWebView);
-/** In the app, Control and Music are separate tabs showing parts of this page. */
-const view = new URLSearchParams(location.search).get('view');
+/** In the app, Music and Party are separate tabs showing parts of this page. */
+const view = new URLSearchParams(location.search).get('view') ?? 'all';
+
+initTheme();
 
 const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 const qr = $<HTMLElement>('#qr');
-const invite = $<HTMLElement>('#invite');
 const guestLink = $<HTMLAnchorElement>('#guest-link');
+const copyLink = $<HTMLButtonElement>('#copy-link');
 const guestCount = $<HTMLElement>('#guests');
 const connectionText = $<HTMLElement>('#connection');
-const helpButton = $<HTMLButtonElement>('#help');
+const liveDot = $<HTMLElement>('#live-dot');
+const themeToggle = $<HTMLButtonElement>('#theme-toggle');
 const modeGroup = $<HTMLElement>('#mode');
 const modeSongs = $<HTMLButtonElement>('#mode-songs');
 const modeShare = $<HTMLButtonElement>('#mode-share');
 const playerStatus = $<HTMLElement>('#player-status');
 const trackName = $<HTMLElement>('#track');
+const trackMeta = $<HTMLElement>('#track-meta');
+const art = $<HTMLElement>('#art');
+const artLetter = $<HTMLElement>('#art-letter');
 const songControls = $<HTMLElement>('#song-controls');
 const shareControls = $<HTMLElement>('#share-controls');
 const elapsed = $<HTMLElement>('#elapsed');
 const duration = $<HTMLElement>('#duration');
 const seek = $<HTMLInputElement>('#seek');
-const playButton = $<HTMLButtonElement>('#play');
-const restartButton = $<HTMLButtonElement>('#restart');
-const nextButton = $<HTMLButtonElement>('#next');
+const playButtons = [$<HTMLButtonElement>('#play'), $<HTMLButtonElement>('#deck-play')];
+const previousButtons = [$<HTMLButtonElement>('#previous'), $<HTMLButtonElement>('#deck-previous')];
+const nextButtons = [$<HTMLButtonElement>('#next'), $<HTMLButtonElement>('#deck-next')];
+const deck = $<HTMLElement>('#deck');
+const deckOpen = $<HTMLButtonElement>('#deck-open');
+const deckTile = $<HTMLElement>('#deck-tile');
+const deckTitle = $<HTMLElement>('#deck-title');
+const deckSub = $<HTMLElement>('#deck-sub');
+const deckFill = $<HTMLElement>('#deck-fill');
 const shareButton = $<HTMLButtonElement>('#share');
 const shareStatus = $<HTMLElement>('#share-status');
 const volume = $<HTMLInputElement>('#volume');
 const volumeValue = $<HTMLOutputElement>('#volume-value');
+const hostTrim = $<HTMLInputElement>('#host-trim');
+const hostTrimValue = $<HTMLOutputElement>('#host-trim-value');
 const queueList = $<HTMLElement>('#queue');
 const queueEmpty = $<HTMLElement>('#queue-empty');
+const queueHint = $<HTMLElement>('#queue-hint');
 const trackList = $<HTMLElement>('#tracks');
+const tracksEmpty = $<HTMLElement>('#tracks-empty');
 const guestList = $<HTMLElement>('#guest-list');
+const friendCount = $<HTMLElement>('#friend-count');
+const guestsEmpty = $<HTMLElement>('#guests-empty');
 const calibrateAllButton = $<HTMLButtonElement>('#calibrate-all');
 const calibrateStatus = $<HTMLElement>('#calibrate-status');
 const upload = $<HTMLInputElement>('#upload');
 const uploadLabel = upload.closest<HTMLElement>('label')!;
 const uploadStatus = $<HTMLElement>('#upload-status');
-const sheet = $<HTMLElement>('#calibration-sheet');
+const songMenu = $<HTMLElement>('#song-menu');
+const calibrationLayer = $<HTMLElement>('#calibration-sheet');
 const sheetHint = $<HTMLElement>('#sheet-hint');
 const sheetStatus = $<HTMLElement>('#sheet-status');
 const sheetStart = $<HTMLButtonElement>('#sheet-start');
 const sheetClose = $<HTMLButtonElement>('#sheet-close');
 const placement = $<SVGSVGElement>('#placement');
+const syncMode = $<HTMLElement>('#sync-mode');
+const modeQuick = $<HTMLButtonElement>('#mode-quick');
+const modeDeep = $<HTMLButtonElement>('#mode-deep');
+const syncDefault = $<HTMLElement>('#sync-default');
+const themeChoiceGroup = $<HTMLElement>('#theme-choice');
+const endParty = $<HTMLButtonElement>('#end-party');
 
 let state: PlayState | null = null;
 let tracks: string[] = [];
@@ -80,20 +113,29 @@ let adjustingVolume = false;
 let lastVolumeSend = 0;
 let calibrationStatuses = new Map<number, CalibrationStatus>();
 const durations = new Map<string, number>();
-const liveDot = $<HTMLElement>('#live-dot');
-const partyCard = $<HTMLElement>('#party-card');
-const partyGuests = $<HTMLElement>('#party-guests');
-const partyGuestsLabel = $<HTMLElement>('#party-guests-label');
-const partyAddress = $<HTMLElement>('#party-address');
-const showQrButtons = [$<HTMLButtonElement>('#show-qr')];
-const endParty = $<HTMLButtonElement>('#end-party');
-const guestsEmpty = $<HTMLElement>('#guests-empty');
+const sizes = new Map<string, number>();
+/** Last calibration result per friend, shown in the Party list. */
+const syncStatus = new Map<number, CalibrationStatus>();
+/** Songs removed but still inside their Undo window; deleted for real when it closes. */
+const pendingRemoval = new Set<string>();
 const enterTracks = createEntranceTracker();
 const enterQueue = createEntranceTracker();
 const enterGuests = createEntranceTracker();
 
+const playerSheet = createSheet($<HTMLElement>('#player-layer'));
+const settingsSheet = createSheet($<HTMLElement>('#settings-layer'));
+const calibrationSheet = createSheet(calibrationLayer, {
+  canClose: () => {
+    if (!calibrating) return true;
+    stopAfterCurrent = true;
+    swapText(sheetStatus, 'Stopping after this phone…');
+    return false;
+  },
+});
+
 const connection = connect({
   onState: (next) => {
+    if (state?.live && !next.live) connection.resync();
     state = next;
     render();
   },
@@ -102,7 +144,7 @@ const connection = connect({
     render();
   },
   onConnection: (connected) => {
-    swapText(connectionText, connected ? 'Party is live' : 'Reconnecting');
+    swapText(connectionText, connected ? 'Live' : 'Reconnecting');
     liveDot.classList.toggle('offline', !connected);
   },
 });
@@ -113,6 +155,9 @@ function formatTime(ms: number): string {
 }
 
 const songName = (track: string) => track.replace(/\.[^.]+$/, '');
+const initial = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? '♪').toUpperCase();
+const tintOf = (name: string) => [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % TINTS;
+const visibleTracks = () => tracks.filter((track) => !pendingRemoval.has(track));
 
 /** Reads the length from the file's header without downloading the whole song. */
 function loadDuration(track: string) {
@@ -123,8 +168,34 @@ function loadDuration(track: string) {
   probe.addEventListener('loadedmetadata', () => {
     durations.set(track, Number.isFinite(probe.duration) ? probe.duration * 1000 : 0);
     renderPosition();
+    if (state) renderTrackMeta(state);
   }, { once: true });
   probe.src = `/audio/${encodeURIComponent(track)}`;
+  fetch(`/api/track-size?name=${encodeURIComponent(track)}`)
+    .then((response) => (response.ok ? response.json() : null))
+    .then((info: { size: number } | null) => {
+      if (info) sizes.set(track, info.size);
+      if (state) renderTrackMeta(state);
+    })
+    .catch(() => {});
+}
+
+const formatOf = (track: string) => track.split('.').pop()?.toUpperCase() ?? '';
+
+/** Rounds to the bitrate people know (128, 320) when the estimate is close. */
+function bitrateOf(track: string): string {
+  const size = sizes.get(track);
+  const length = durations.get(track);
+  if (!size || !length) return '';
+  const kbps = (size * 8) / length;
+  const common = [96, 128, 160, 192, 256, 320].find((rate) => Math.abs(rate - kbps) / rate < 0.08);
+  return `${common ?? Math.round(kbps)} kbps`;
+}
+
+function renderTrackMeta(current: PlayState) {
+  if (current.live) trackMeta.textContent = 'Live from this phone';
+  else if (!current.track) trackMeta.textContent = '';
+  else trackMeta.textContent = [formatOf(current.track), bitrateOf(current.track)].filter(Boolean).join(' · ');
 }
 
 function currentPosition(): number {
@@ -139,12 +210,18 @@ function setFill(slider: HTMLInputElement) {
 }
 
 function renderPosition() {
-  if (!state?.track) return;
+  if (!state) return;
+  if (!state.track || state.live) {
+    deckFill.style.transform = 'scaleX(0)';
+    return;
+  }
   const length = durations.get(state.track) ?? 0;
-  duration.textContent = length ? formatTime(length) : '–:––';
-  seek.disabled = !length || state.live;
-  if (seeking) return;
   const position = Math.min(currentPosition(), length || Infinity);
+  deckFill.style.transform = `scaleX(${length ? Math.min(1, position / length).toFixed(4) : 0})`;
+  if (state.playing) deckSub.textContent = length ? `${formatTime(position)} / ${formatTime(length)}` : 'Playing';
+  duration.textContent = length ? formatTime(length) : '–:––';
+  seek.disabled = !length;
+  if (seeking) return;
   elapsed.textContent = formatTime(position);
   seek.value = String(length ? Math.round((position / length) * SEEK_STEPS) : 0);
   setFill(seek);
@@ -152,14 +229,14 @@ function renderPosition() {
 
 function playerMessage(current: PlayState): string {
   if (current.live) return 'Sharing phone audio';
-  if (!current.track) return 'No song';
+  if (!current.track) return 'Nothing playing';
   return current.playing ? 'Now playing' : 'Paused';
 }
 
 function shareMessage(current: PlayState): string {
   if (current.liveSilent) return 'No sound is reaching Huddle. Play something, or this app may block sharing.';
-  if (current.live) return 'Open your music app and press play. Don\'t use the volume buttons here, or the music may play twice.';
-  return 'Plays other apps on every guest phone. Some apps block this.';
+  if (current.live) return 'Open your music app and press play. Avoid this phone\'s volume buttons, or the music may play twice.';
+  return 'Plays other apps on every friend\'s phone. Some apps block this.';
 }
 
 function renderPlayer(current: PlayState) {
@@ -167,22 +244,38 @@ function renderPlayer(current: PlayState) {
   modeSongs.setAttribute('aria-pressed', String(!sharing));
   modeShare.setAttribute('aria-pressed', String(sharing));
   modeGroup.classList.toggle('second', sharing);
-  if (songControls.hidden !== sharing) revealIn(sharing ? shareControls : songControls);
   songControls.hidden = sharing;
   shareControls.hidden = !sharing;
 
+  const title = current.live ? 'Phone audio' : current.track ? songName(current.track) : 'Add a song to start';
   swapText(playerStatus, playerMessage(current));
-  swapText(trackName, current.live ? 'Phone audio' : current.track ? songName(current.track) : 'Add a song to start', { blur: true });
-  playButton.classList.toggle('is-playing', current.playing);
-  playButton.setAttribute('aria-label', current.playing ? 'Pause' : 'Play');
-  playButton.disabled = !current.track || current.live;
-  restartButton.disabled = !current.track || current.live;
-  nextButton.disabled = current.queue.length === 0 || current.live;
+  swapText(trackName, title, { blur: true });
+  swapText(deckTitle, title, { blur: true });
+  if (!current.playing || current.live || !current.track) deckSub.textContent = current.track || current.live ? playerMessage(current) : 'Nothing playing';
+  const letter = current.live ? '◉' : current.track ? initial(songName(current.track)) : '♪';
+  artLetter.textContent = letter;
+  deckTile.textContent = letter;
+  art.classList.toggle('playing', current.playing || current.live);
+  deck.classList.toggle('playing', current.playing || current.live);
+  renderTrackMeta(current);
+
+  const canPlay = Boolean(current.track) && !current.live;
+  for (const button of playButtons) {
+    button.classList.toggle('is-playing', current.playing);
+    button.setAttribute('aria-label', current.playing ? 'Pause' : 'Play');
+    button.disabled = !canPlay;
+  }
+  for (const button of previousButtons) button.disabled = !canPlay;
+  for (const button of nextButtons) button.disabled = !canPlay || !hasNext(current, visibleTracks());
+
   swapText(shareButton, current.live ? 'Stop sharing' : 'Start sharing');
   shareButton.classList.toggle('primary', !current.live);
   shareButton.classList.toggle('secondary', current.live);
   swapText(shareStatus, shareMessage(current));
-
+  if (document.activeElement !== hostTrim) {
+    hostTrim.value = String(current.hostTrim);
+    renderTrim();
+  }
   if (!adjustingVolume) {
     volume.value = String(Math.round(current.volume * 100));
     volumeValue.textContent = `${volume.value}%`;
@@ -192,34 +285,107 @@ function renderPlayer(current: PlayState) {
   renderPosition();
 }
 
-function dragHandle(track: string): HTMLButtonElement {
-  const handle = document.createElement('button');
-  handle.type = 'button';
-  handle.className = 'drag-handle';
-  handle.setAttribute('aria-label', `Move ${track}. Use the up and down arrow keys`);
-  handle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14" /></svg>';
-  return handle;
+function iconButton(icon: string, label: string, onClick: (button: HTMLButtonElement) => void, className = 'icon-button'): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.innerHTML = icon;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', () => onClick(button));
+  return button;
+}
+
+function tile(name: string, current: boolean): HTMLElement {
+  const element = document.createElement('span');
+  element.className = `tile tint-${tintOf(name)}`;
+  element.classList.toggle('current', current);
+  element.setAttribute('aria-hidden', 'true');
+  element.textContent = initial(name);
+  return element;
+}
+
+function textBlock(title: string, caption?: string): HTMLElement {
+  const block = document.createElement('span');
+  block.className = 'row-text';
+  const name = document.createElement('span');
+  name.className = 'row-title';
+  name.textContent = title;
+  block.append(name);
+  if (caption) {
+    const small = document.createElement('span');
+    small.className = 'row-caption';
+    small.textContent = caption;
+    block.append(small);
+  }
+  return block;
+}
+
+/** Three small bars on the playing song, so you can spot it in the list. */
+function equalizer(): HTMLElement {
+  const bars = document.createElement('span');
+  bars.className = 'eq';
+  bars.setAttribute('aria-hidden', 'true');
+  bars.innerHTML = '<i></i><i></i><i></i>';
+  return bars;
+}
+
+function removeFromQueue(item: HTMLElement, index: number, track: string) {
+  leaveThen(item, () => {
+    connection.send({ type: 'dequeue', index });
+    showToast(`Removed “${songName(track)}” from Up next`, {
+      action: 'Undo',
+      onAction: () => {
+        connection.send({ type: 'enqueue', track });
+        const last = (state?.queue.length ?? 0);
+        if (index < last) connection.send({ type: 'move', from: last, to: index });
+      },
+    });
+  });
 }
 
 function renderQueue(current: PlayState) {
-  queueEmpty.hidden = current.queue.length > 0;
+  const queue = current.queue;
+  queueEmpty.hidden = queue.length > 0;
+  queueHint.hidden = queue.length < 2;
   if (isDraggingQueue()) return;
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-index]')?.dataset.key;
-  queueList.replaceChildren(...enterQueue(current.queue.map((track, index) => {
+  queueList.replaceChildren(...enterQueue(queue.map((track, index) => {
     const item = document.createElement('li');
-    item.className = 'queue-row';
+    item.className = 'row queue-row';
     item.dataset.index = String(index);
-    item.dataset.key = `${track}#${current.queue.slice(0, index).filter((other) => other === track).length}`;
-    const name = document.createElement('p');
-    name.className = 'track-name';
-    name.textContent = songName(track);
-    const remove = rowButton('Remove', `Remove ${track} from the queue`, () => {
-      leaveThen(item, () => connection.send({ type: 'dequeue', index }));
-    });
-    item.append(dragHandle(track), name, remove);
+    item.dataset.track = track;
+    item.dataset.key = `${track}#${queue.slice(0, index).filter((other) => other === track).length}`;
+    const handle = iconButton(icons.grip, `Move ${songName(track)}. Use the up and down arrow keys`, () => {}, 'icon-button drag-handle');
+    const remove = iconButton(icons.close, `Remove ${songName(track)} from Up next`, () => removeFromQueue(item, index, track));
+    item.append(handle, tile(songName(track), false), textBlock(songName(track)), remove);
     return [item.dataset.key, item];
   })));
   if (focused) queueList.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"] .drag-handle`)?.focus();
+}
+
+function renderLibrary(current: PlayState) {
+  const shown = visibleTracks();
+  tracksEmpty.hidden = shown.length > 0;
+  trackList.replaceChildren(...enterTracks(shown.map((track) => {
+    const playing = track === current.track && !current.live;
+    const item = document.createElement('li');
+    item.className = 'row track-row';
+    item.classList.toggle('current', playing);
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'row-main';
+    main.setAttribute('aria-current', String(playing));
+    const length = durations.get(track);
+    main.append(tile(songName(track), playing), textBlock(songName(track), [formatOf(track), length ? formatTime(length) : ''].filter(Boolean).join(' · ')));
+    if (playing && current.playing) main.append(equalizer());
+    main.addEventListener('click', () => {
+      if (playing) playerSheet.open();
+      else connection.send({ type: 'select', track });
+    });
+    const more = iconButton(icons.more, `More for ${songName(track)}`, (button) => openSongMenu(button, track, item));
+    item.append(main, more);
+    return [track, item];
+  })));
 }
 
 function referenceGuest(current: PlayState): Guest | undefined {
@@ -231,70 +397,194 @@ function calibrationTargets(current: PlayState): Guest[] {
   return current.guestList.filter((guest) => guest !== reference);
 }
 
+function renderFriends(current: PlayState) {
+  const others = calibrationTargets(current).length;
+  swapText(guestCount, others ? `${others} ${others === 1 ? 'friend' : 'friends'}` : 'No friends yet');
+  friendCount.textContent = others ? String(others) : '';
+  guestsEmpty.hidden = others > 0;
+  const reference = referenceGuest(current);
+  guestList.replaceChildren(...enterGuests(current.guestList.map((guest) => {
+    const item = document.createElement('li');
+    item.className = 'row friend-row';
+    const isReference = guest === reference;
+    const avatar = tile(isReference ? 'You' : guest.name, false);
+    avatar.classList.add('avatar');
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    if (isReference) {
+      chip.textContent = 'Reference';
+      item.append(avatar, textBlock(guest.device === 'Laptop' ? 'This laptop' : 'This phone', 'Everyone syncs to this one'), chip);
+      return [String(guest.id), item];
+    }
+    const status = syncStatus.get(guest.id);
+    chip.textContent = status === 'done' ? 'In sync' : status === 'failed' ? 'Try again' : status === 'active' ? 'Listening…' : 'Not synced';
+    chip.classList.toggle('ok', status === 'done');
+    chip.classList.toggle('warn', status === 'failed');
+    const sync = document.createElement('button');
+    sync.type = 'button';
+    sync.className = 'pill-button small';
+    sync.textContent = 'Sync';
+    sync.setAttribute('aria-label', `Sync ${guest.name}`);
+    sync.disabled = calibrating || current.live;
+    sync.addEventListener('click', () => void calibrateOne(guest));
+    item.append(avatar, textBlock(guest.name, guest.device), chip, sync);
+    return [String(guest.id), item];
+  })));
+  calibrateAllButton.disabled = calibrating || current.live || others === 0;
+  if (calibrationSheet.isOpen() && !calibrating) drawPlacement(placement, calibrationTargets(current), calibrationStatuses);
+}
+
 function render() {
   if (!state) return;
-  const others = calibrationTargets(state).length;
-  swapText(guestCount, others ? `${others} ${others === 1 ? 'guest' : 'guests'}` : 'No guests yet');
-  swapText(partyGuests, String(others));
-  partyGuestsLabel.textContent = others === 1 ? 'guest listening' : 'guests listening';
-  guestsEmpty.hidden = others > 0;
+  liveDot.classList.toggle('playing', state.playing || state.live);
   renderPlayer(state);
   renderQueue(state);
-
-  trackList.replaceChildren(...enterTracks(tracks.map((track) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'track';
-    button.textContent = songName(track);
-    button.setAttribute('aria-current', String(track === state?.track));
-    button.addEventListener('click', () => connection.send({ type: 'select', track }));
-    const add = rowButton('Queue', `Add ${track} to the queue`, () => connection.send({ type: 'enqueue', track }));
-    return [track, row(button, add)];
-  })));
-
-  const reference = referenceGuest(state);
-  guestList.replaceChildren(...enterGuests(state.guestList.map((guest) => {
-    const name = document.createElement('p');
-    name.className = 'track-name';
-    name.textContent = guest === reference
-      ? `This ${guest.device === 'Laptop' ? 'laptop' : 'phone'} (timing reference)`
-      : `${guest.name} · ${guest.device}`;
-    if (guest === reference) return [String(guest.id), row(name)];
-    const button = rowButton('Calibrate', `Calibrate ${guest.name}`, () => void calibrateOne(guest));
-    button.disabled = calibrating || state!.live;
-    return [String(guest.id), row(name, button)];
-  })));
-  calibrateAllButton.disabled = calibrating || state.live || calibrationTargets(state).length === 0;
-  if (!sheet.hidden && !calibrating) drawPlacement(placement, calibrationTargets(state), calibrationStatuses);
+  renderLibrary(state);
+  renderFriends(state);
 }
 
-/** Picked files can arrive without an extension, so it is recovered from the file type. */
-function uploadName(file: File): string {
-  if (/\.[a-z0-9]+$/i.test(file.name)) return file.name;
-  return `${file.name || 'Song'}${AUDIO_EXTENSIONS[file.type] ?? '.mp3'}`;
+/* ---------- Song menu ---------- */
+
+let menuTrack: string | null = null;
+let menuRow: HTMLElement | null = null;
+
+function openSongMenu(trigger: HTMLElement, track: string, row: HTMLElement) {
+  menuTrack = track;
+  menuRow = row;
+  const box = trigger.getBoundingClientRect();
+  songMenu.hidden = false;
+  const height = songMenu.offsetHeight;
+  const below = box.bottom + 6 + height < innerHeight - deck.offsetHeight - 24;
+  songMenu.style.top = `${below ? box.bottom + 6 : box.top - height - 6}px`;
+  songMenu.style.right = `${Math.max(12, innerWidth - box.right)}px`;
+  // Grows out of the button that opened it.
+  songMenu.style.transformOrigin = below ? 'top right' : 'bottom right';
+  songMenu.classList.remove('open');
+  void songMenu.offsetWidth;
+  songMenu.classList.add('open');
+  songMenu.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
 }
 
-function row(...children: HTMLElement[]): HTMLElement {
-  const element = document.createElement('div');
-  element.className = 'row';
-  element.append(...children);
-  return element;
+function closeSongMenu() {
+  if (songMenu.hidden) return;
+  songMenu.classList.remove('open');
+  songMenu.hidden = true;
+  menuTrack = null;
 }
 
-function rowButton(label: string, description: string, onClick: () => void): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'secondary small';
-  button.textContent = label;
-  button.setAttribute('aria-label', description);
-  button.addEventListener('click', onClick);
-  return button;
+function removeFromLibrary(track: string, row: HTMLElement | null) {
+  const commit = () => {
+    connection.send({ type: 'remove-track', track });
+  };
+  const hide = () => {
+    pendingRemoval.add(track);
+    render();
+    showToast(`Removed “${songName(track)}”`, {
+      action: 'Undo',
+      onAction: () => {
+        pendingRemoval.delete(track);
+        render();
+      },
+      onExpire: () => {
+        commit();
+        pendingRemoval.delete(track);
+      },
+    });
+  };
+  if (row) leaveThen(row, hide);
+  else hide();
 }
+
+songMenu.addEventListener('click', (event) => {
+  const action = (event.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.action;
+  const track = menuTrack;
+  const row = menuRow;
+  closeSongMenu();
+  if (!track || !action) return;
+  if (action === 'play') connection.send({ type: 'select', track });
+  if (action === 'queue') {
+    connection.send({ type: 'enqueue', track });
+    showToast(`Added “${songName(track)}” to Up next`);
+  }
+  if (action === 'remove') removeFromLibrary(track, row);
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!songMenu.hidden && !songMenu.contains(event.target as Node)) closeSongMenu();
+}, true);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeSongMenu();
+});
+addEventListener('scroll', closeSongMenu, { passive: true });
+addEventListener('pagehide', flushToast);
+
+/* ---------- Swipe a queue row to remove it ---------- */
+
+function enableSwipeRemove(list: HTMLElement) {
+  list.addEventListener('pointerdown', (event) => {
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>('.queue-row');
+    if (!row || target.closest('button')) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startTime = performance.now();
+    let offset = 0;
+    let swiping = false;
+
+    const move = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!swiping) {
+        if (Math.abs(dy) > 10) return end();
+        if (Math.abs(dx) < 10) return;
+        swiping = true;
+        row.setPointerCapture(moveEvent.pointerId);
+        row.classList.add('swiping');
+      }
+      // Only leftward; a rightward pull meets resistance.
+      offset = dx < 0 ? dx : Math.sqrt(dx) * 2;
+      row.style.transform = `translateX(${offset}px)`;
+    };
+    const end = () => {
+      row.removeEventListener('pointermove', move);
+      row.removeEventListener('pointerup', end);
+      row.removeEventListener('pointercancel', end);
+      if (!swiping) return;
+      row.classList.remove('swiping');
+      const velocity = -offset / (performance.now() - startTime);
+      if (-offset > row.offsetWidth * SWIPE_REMOVE_SHARE || velocity > SWIPE_VELOCITY) {
+        removeFromQueue(row, Number(row.dataset.index), row.dataset.track ?? '');
+      } else {
+        row.style.transform = '';
+      }
+    };
+    row.addEventListener('pointermove', move);
+    row.addEventListener('pointerup', end);
+    row.addEventListener('pointercancel', end);
+  });
+}
+
+/* ---------- Calibration ---------- */
 
 type CalibrationOutcome = { ok: boolean; message: string };
 
-/** Calibrates one guest while every guest shows the full-volume reminder. */
-async function runCalibration(guest: Guest): Promise<CalibrationOutcome> {
+let syncProfile: CalibrationProfile = 'quick';
+
+function setSyncProfile(profile: CalibrationProfile) {
+  syncProfile = profile;
+  try {
+    localStorage.setItem(PROFILE_KEY, profile);
+  } catch {
+    // Not remembered, still used.
+  }
+  for (const group of [syncMode, syncDefault]) {
+    group.classList.toggle('second', profile === 'deep');
+    group.querySelectorAll('button').forEach((button, index) => {
+      button.setAttribute('aria-pressed', String((index === 1) === (profile === 'deep')));
+    });
+  }
+}
+
+async function runCalibration(guest: Guest, profile: CalibrationProfile): Promise<CalibrationOutcome> {
   const reference = state && referenceGuest(state);
   if (!reference) {
     return { ok: false, message: 'Open the guest page in another tab on this laptop and tap Join first.' };
@@ -302,66 +592,67 @@ async function runCalibration(guest: Guest): Promise<CalibrationOutcome> {
   if (state?.playing) connection.send({ type: 'pause' });
   connection.send({ type: 'calibration-status', active: true, guestId: guest.id });
   try {
-    const result = await calibrateGuest(connection, reference.id, guest.id);
-    const measured = `Heard ${result.runsHeard} of 3 runs, ${result.spreadMs.toFixed(1)} ms apart.`;
-    if (result.errorMs === null) return { ok: false, message: `Couldn't hear ${guest.name}. ${measured}` };
-    if (!result.steady) return { ok: false, message: `${guest.name}'s readings disagreed, so nothing changed. ${measured}` };
-    return { ok: true, message: `${guest.name} moved by ${(-result.errorMs).toFixed(0)} ms. ${measured}` };
+    const result = await calibrateGuest(connection, reference.id, guest.id, profile);
+    const runs = PROFILES[profile].runs;
+    const measured = `Heard ${result.runsHeard} of ${runs} checks, ${result.spreadMs.toFixed(1)} ms apart.`;
+    if (result.errorMs === null) {
+      const advice = profile === 'quick' ? ' If it sounds far off, try Deep in Settings.' : '';
+      return { ok: false, message: `Couldn't hear ${guest.name}. ${measured}${advice}` };
+    }
+    if (!result.steady) {
+      const advice = profile === 'quick' ? ' Try again, or use Deep.' : '';
+      return { ok: false, message: `${guest.name}'s readings disagreed, so nothing changed. ${measured}${advice}` };
+    }
+    if (result.inSync) {
+      return { ok: true, message: `${guest.name} is already in sync, within ${Math.abs(result.errorMs).toFixed(0)} ms.` };
+    }
+    return { ok: true, message: `${guest.name} moved by ${(-result.errorMs).toFixed(0)} ms and is in sync.` };
   } catch (failure) {
     console.error(failure);
-    return { ok: false, message: 'Calibration needs microphone access on the host.' };
+    return { ok: false, message: 'Syncing needs microphone access on this phone.' };
   }
 }
 
 async function calibrateOne(guest: Guest) {
   calibrating = true;
+  calibrateStatus.textContent = `Listening to ${guest.name}. Keep the room quiet for a few seconds.`;
+  syncStatus.set(guest.id, 'active');
   render();
-  calibrateStatus.textContent = `Listening to ${guest.name}. Keep the room quiet for about 30 seconds.`;
-  const outcome = await runCalibration(guest);
+  const outcome = await runCalibration(guest, syncProfile);
+  syncStatus.set(guest.id, outcome.ok ? 'done' : 'failed');
   connection.send({ type: 'calibration-status', active: false, guestId: null });
   calibrateStatus.textContent = outcome.message;
   calibrating = false;
   render();
 }
 
-function openSheet() {
+function openCalibration() {
   if (!state) return;
   calibrationStatuses = new Map();
-  sheet.classList.remove('running');
+  calibrationLayer.classList.remove('running');
   sheetStart.hidden = false;
   sheetStart.disabled = false;
+  sheetStart.textContent = 'Start';
   sheetClose.textContent = 'Close';
   sheetHint.hidden = false;
+  syncMode.hidden = false;
   const count = calibrationTargets(state).length;
-  swapText(sheetStatus, `${count} ${count === 1 ? 'phone' : 'phones'} to calibrate. Ready when you are.`);
+  sheetStatus.textContent = `${count} ${count === 1 ? 'phone' : 'phones'} to sync.`;
   drawPlacement(placement, calibrationTargets(state), calibrationStatuses);
-  sheet.hidden = false;
-  requestAnimationFrame(() => sheet.classList.add('open'));
-  sheetStart.focus();
+  calibrationSheet.open();
 }
 
-function closeSheet() {
-  if (calibrating) {
-    stopAfterCurrent = true;
-    swapText(sheetStatus, 'Stopping after this phone…');
-    return;
-  }
-  sheet.classList.remove('open');
-  sheet.addEventListener('transitionend', () => {
-    if (!sheet.classList.contains('open')) sheet.hidden = true;
-  }, { once: true });
-  calibrateAllButton.focus();
-}
-
-/** Calibrates every guest one by one, skipping any that fail. */
+/** Syncs every friend one by one, skipping any that fail. */
 async function calibrateAll() {
   if (!state) return;
   const targets = calibrationTargets(state);
   calibrating = true;
   stopAfterCurrent = false;
-  sheet.classList.add('running');
+  calibrationLayer.classList.add('running');
   sheetStart.hidden = true;
   sheetHint.hidden = true;
+  syncMode.hidden = true;
+  const profile = syncProfile;
   sheetClose.textContent = 'Stop';
   render();
   let succeeded = 0;
@@ -369,23 +660,27 @@ async function calibrateAll() {
     if (stopAfterCurrent) break;
     calibrationStatuses.set(guest.id, 'active');
     drawPlacement(placement, targets, calibrationStatuses);
-    swapText(sheetStatus, `Listening to ${guest.name} (${index + 1} of ${targets.length})`);
-    const outcome = await runCalibration(guest);
+    swapText(sheetStatus, `Listening to ${guest.name} · ${index + 1} of ${targets.length}`);
+    const outcome = await runCalibration(guest, profile);
     calibrationStatuses.set(guest.id, outcome.ok ? 'done' : 'failed');
+    syncStatus.set(guest.id, outcome.ok ? 'done' : 'failed');
     if (outcome.ok) succeeded++;
     drawPlacement(placement, targets, calibrationStatuses);
   }
   connection.send({ type: 'calibration-status', active: false, guestId: null });
   calibrating = false;
-  sheet.classList.remove('running');
+  calibrationLayer.classList.remove('running');
   sheetClose.textContent = 'Done';
   swapText(sheetStatus, succeeded === targets.length
-    ? `All ${succeeded} phones are calibrated.`
-    : `${succeeded} of ${targets.length} phones calibrated. Move the others closer, turn them up and try again.`);
+    ? `All ${succeeded} ${succeeded === 1 ? 'phone is' : 'phones are'} in sync.`
+    : `${succeeded} of ${targets.length} in sync. Move the others closer, turn them up and try again.`);
   sheetStart.hidden = false;
-  swapText(sheetStart, 'Run again');
+  syncMode.hidden = false;
+  sheetStart.textContent = 'Run again';
   render();
 }
+
+/* ---------- Controls ---------- */
 
 function setShareMode(sharing: boolean) {
   shareMode = sharing;
@@ -393,23 +688,64 @@ function setShareMode(sharing: boolean) {
   if (state) renderPlayer(state);
 }
 
-enableQueueDrag(queueList, (from, to) => connection.send({ type: 'move', from, to }));
+function renderTrim() {
+  const ms = Number(hostTrim.value);
+  hostTrimValue.textContent = `${ms > 0 ? '+' : ''}${ms} ms`;
+  setFill(hostTrim);
+}
 
-playButton.addEventListener('click', () => connection.send({ type: state?.playing ? 'pause' : 'play' }));
-restartButton.addEventListener('click', () => connection.send({ type: 'restart' }));
-nextButton.addEventListener('click', () => connection.send({ type: 'next' }));
+function renderThemeChoice(choice: ThemeChoice) {
+  const order: ThemeChoice[] = ['system', 'light', 'dark'];
+  themeChoiceGroup.style.setProperty('--index', String(order.indexOf(choice)));
+  themeChoiceGroup.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.themeChoice === choice));
+  });
+}
+
+modeQuick.addEventListener('click', () => setSyncProfile('quick'));
+modeDeep.addEventListener('click', () => setSyncProfile('deep'));
+syncDefault.addEventListener('click', (event) => {
+  const profile = (event.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.profile;
+  if (profile === 'quick' || profile === 'deep') setSyncProfile(profile);
+});
+themeChoiceGroup.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+  const choice = button?.dataset.themeChoice as ThemeChoice | undefined;
+  if (!button || !choice) return;
+  const box = button.getBoundingClientRect();
+  setTheme(choice, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+});
+onThemeChange(renderThemeChoice);
+themeToggle.addEventListener('click', () => toggleTheme(themeToggle));
+$<HTMLButtonElement>('#open-settings').addEventListener('click', () => settingsSheet.open());
+$<HTMLButtonElement>('#how-it-works').addEventListener('click', () => {
+  settingsSheet.close();
+  window.ReactNativeWebView?.postMessage('show-intro');
+});
+
+enableQueueDrag(queueList, (from, to) => connection.send({ type: 'move', from, to }));
+enableSwipeRemove(queueList);
+
+for (const button of playButtons) button.addEventListener('click', () => connection.send({ type: state?.playing ? 'pause' : 'play' }));
+for (const button of previousButtons) button.addEventListener('click', () => connection.send({ type: 'previous' }));
+for (const button of nextButtons) button.addEventListener('click', () => connection.send({ type: 'next' }));
+deckOpen.addEventListener('click', () => playerSheet.open());
 modeSongs.addEventListener('click', () => setShareMode(false));
 modeShare.addEventListener('click', () => setShareMode(true));
 shareButton.addEventListener('click', () => {
   window.ReactNativeWebView?.postMessage(state?.live ? 'stop-sharing' : 'start-sharing');
 });
-helpButton.addEventListener('click', () => window.ReactNativeWebView?.postMessage('show-intro'));
-calibrateAllButton.addEventListener('click', openSheet);
+calibrateAllButton.addEventListener('click', openCalibration);
 sheetStart.addEventListener('click', () => void calibrateAll());
-sheetClose.addEventListener('click', closeSheet);
-sheet.querySelector('.sheet-scrim')!.addEventListener('click', closeSheet);
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !sheet.hidden) closeSheet();
+sheetClose.addEventListener('click', () => calibrationSheet.close());
+copyLink.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(guestLink.href);
+    showToast('Link copied');
+  } catch {
+    getSelection()?.selectAllChildren(guestLink);
+    showToast('Select the link and copy it');
+  }
 });
 
 seek.addEventListener('input', () => {
@@ -422,6 +758,11 @@ seek.addEventListener('change', () => {
   const length = state?.track ? durations.get(state.track) ?? 0 : 0;
   connection.send({ type: 'seek', position: (Number(seek.value) / SEEK_STEPS) * length });
   seeking = false;
+});
+
+hostTrim.addEventListener('input', () => {
+  renderTrim();
+  connection.send({ type: 'host-trim', ms: Number(hostTrim.value) });
 });
 
 volume.addEventListener('input', () => {
@@ -438,11 +779,17 @@ volume.addEventListener('change', () => {
   adjustingVolume = false;
 });
 
+/** Picked files can arrive without an extension, so it is recovered from the file type. */
+function uploadName(file: File): string {
+  if (/\.[a-z0-9]+$/i.test(file.name)) return file.name;
+  return `${file.name || 'Song'}${AUDIO_EXTENSIONS[file.type] ?? '.mp3'}`;
+}
+
 upload.addEventListener('change', async () => {
   const file = upload.files?.[0];
   if (!file) return;
   const name = uploadName(file);
-  uploadStatus.textContent = `Adding ${name}`;
+  uploadStatus.textContent = `Adding ${songName(name)}…`;
   uploadLabel.classList.add('busy');
   try {
     const response = await fetch(`/api/upload?name=${encodeURIComponent(name)}`, {
@@ -450,7 +797,9 @@ upload.addEventListener('change', async () => {
       headers: { 'x-huddle-upload': '1' },
       body: file,
     });
-    uploadStatus.textContent = response.ok ? `Added ${name}` : await response.text();
+    uploadStatus.textContent = '';
+    if (response.ok) showToast(`Added “${songName(name)}”`);
+    else uploadStatus.textContent = await response.text();
   } catch {
     uploadStatus.textContent = 'Upload failed. Check that Huddle is still running.';
   }
@@ -458,14 +807,7 @@ upload.addEventListener('change', async () => {
   uploadLabel.classList.remove('busy');
 });
 
-/** Re-plays the entrance on a block that just became visible. */
-function revealIn(element: HTMLElement) {
-  element.classList.remove('enter');
-  void element.offsetWidth;
-  element.classList.add('enter');
-}
-
-/** Ending drops every guest, so it takes a deliberate hold rather than a tap. */
+/** Ending drops every friend, so it takes a deliberate hold rather than a tap. */
 function enableHoldToEnd(button: HTMLButtonElement, onConfirm: () => void) {
   const release = () => button.classList.remove('holding');
   button.addEventListener('pointerdown', () => button.classList.add('holding'));
@@ -485,7 +827,7 @@ function enableHoldToEnd(button: HTMLButtonElement, onConfirm: () => void) {
   });
 }
 
-/** Moves the song slider every frame while playing, so progress glides instead of ticking. */
+/** Moves the progress every frame while playing, so it glides instead of ticking. */
 function tickPosition() {
   if (state?.playing && !document.hidden) renderPosition();
   requestAnimationFrame(tickPosition);
@@ -493,23 +835,23 @@ function tickPosition() {
 
 async function loadInfo() {
   const info: { url: string; qr: string } = await (await fetch('/api/info')).json();
-  partyAddress.textContent = info.url;
   qr.innerHTML = info.qr;
   guestLink.href = info.url;
-  guestLink.textContent = info.url;
+  guestLink.textContent = info.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
-// In the app, the big QR code lives on the Listen tab instead.
-invite.hidden = inApp;
+document.body.dataset.view = view;
+document.body.classList.toggle('in-app', inApp);
 modeGroup.hidden = !inApp;
-helpButton.hidden = !inApp || view === 'music';
-document.body.dataset.view = view ?? 'all';
-void loadInfo();
-partyCard.hidden = !inApp;
-for (const button of showQrButtons) {
-  button.hidden = !inApp;
-  button.addEventListener('click', () => window.ReactNativeWebView?.postMessage('show-listen'));
+$<HTMLButtonElement>('#how-it-works').hidden = !inApp;
+try {
+  const saved = localStorage.getItem(PROFILE_KEY);
+  setSyncProfile(saved === 'deep' ? 'deep' : 'quick');
+} catch {
+  setSyncProfile('quick');
 }
+void loadInfo();
 enableHoldToEnd(endParty, () => window.ReactNativeWebView?.postMessage('end-party'));
+endParty.closest<HTMLElement>('.end-section')!.hidden = !inApp;
 requestAnimationFrame(tickPosition);
 setInterval(renderPosition, 1000);

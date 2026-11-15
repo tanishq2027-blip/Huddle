@@ -1,6 +1,6 @@
 import { bestOffset, makeSample } from '../shared/clock.ts';
 import type { ClockSample } from '../shared/clock.ts';
-import type { CalibrationRole, ClientMessage, PlayState, ServerMessage } from '../shared/protocol.ts';
+import type { CalibrationProfile, CalibrationRole, ClientMessage, PlayState, ServerMessage } from '../shared/protocol.ts';
 
 const MAX_SAMPLES = 16;
 const BURST_PINGS = 10;
@@ -15,7 +15,7 @@ type Handlers = {
   onState: (state: PlayState) => void;
   onTracks: (tracks: string[]) => void;
   onConnection: (connected: boolean) => void;
-  onCalibrate?: (startAt: number, role: CalibrationRole) => void;
+  onCalibrate?: (startAt: number, role: CalibrationRole, profile: CalibrationProfile) => void;
   onAdjust?: (deltaMs: number) => void;
   onWelcome?: (guestId: number) => void;
   onLiveAudio?: (packet: ArrayBuffer) => void;
@@ -35,6 +35,8 @@ export type Connection = {
   send: (message: ClientMessage) => void;
   /** Add this to performance.now() to get server time; null until measured. */
   clockOffset: () => number | null;
+  /** Throws away clock readings taken under heavy traffic and measures afresh. */
+  resync: () => void;
 };
 
 export function connect(handlers: Handlers): Connection {
@@ -100,7 +102,7 @@ export function connect(handlers: Handlers): Connection {
       } else if (message.type === 'tracks') {
         handlers.onTracks(message.tracks);
       } else if (message.type === 'calibrate') {
-        handlers.onCalibrate?.(message.startAt, message.role);
+        handlers.onCalibrate?.(message.startAt, message.role, message.profile ?? 'deep');
       } else if (message.type === 'welcome') {
         handlers.onWelcome?.(message.guestId);
       } else {
@@ -110,5 +112,11 @@ export function connect(handlers: Handlers): Connection {
   };
 
   open();
-  return { send, clockOffset: () => bestOffset(samples) };
+  const resync = () => {
+    samples = [];
+    clearTimeout(pingTimer);
+    if (socket.readyState === WebSocket.OPEN) pingLoop(0);
+  };
+
+  return { send, clockOffset: () => bestOffset(samples), resync };
 }

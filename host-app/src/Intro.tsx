@@ -1,70 +1,378 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentRef } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import type { ComponentRef, ReactNode } from 'react';
+import { AccessibilityInfo, Animated, Easing, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { PressableScale } from './PressableScale';
-import { colors } from './theme';
+import { font, makeStyles, settleSpring, type, useTheme } from './theme';
+import { Button } from './ui';
 
 export type Mode = 'host' | 'guest';
 
-type Slide = { title: string; body: string; steps?: string[] };
+type PreviewProps = { active: boolean };
+type Slide = { key: string; title: [string, string, string]; body: string; Preview: (props: PreviewProps) => ReactNode };
 
-const SLIDES: Slide[] = [
-  {
-    title: 'Every phone becomes one speaker',
-    body: 'Huddle plays the same music on all your friends\' phones at exactly the same moment. No speaker needed.',
-  },
-  {
-    title: 'Get everyone on one network',
-    body: 'Huddle works without internet, but every phone must be on the same network.',
-    steps: [
-      'Same Wi-Fi: everyone joins the Wi-Fi you are on.',
-      'No Wi-Fi? Turn on your hotspot and have friends join it. Mobile data isn\'t used.',
-      'If a phone says "no internet", choose to stay connected.',
-    ],
-  },
-  {
-    title: 'Friends scan, no app needed',
-    steps: [
-      'Host: open the Listen tab to show your big QR code.',
-      'Friends scan it with their camera, enter a name and tap Join.',
-      'Friends with Huddle can scan from their own Listen tab.',
-    ],
-    body: 'Guests join in their browser in seconds.',
-  },
-  {
-    title: 'Calibrate, then play',
-    steps: [
-      'Ask everyone to turn their volume all the way up.',
-      'Tap Calibrate all and place phones in a half circle around yours.',
-      'Press play. Everyone is in sync.',
-    ],
-    body: 'Calibration measures each phone\'s delay so the sound lines up.',
-  },
-];
-const DOT = 8;
-const DOT_ACTIVE = 24;
-const DOT_GAP = 14;
+const DOT = 7;
+const DOT_ACTIVE = 22;
+const DOT_GAP = 8;
 const DOT_STEP = DOT + DOT_GAP;
 /** The iOS sheet curve: quick to start, long gentle settle. */
 const PAGE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
-const PAGE_MS = 520;
-const PARALLAX = 0.12;
-const DIM = 0.2;
-const BUTTON_HEIGHT = 56;
-const BUTTON_GAP = 10;
+const PAGE_MS = 460;
+const PARALLAX = 0.1;
+const PREVIEW_HEIGHT = 280;
 
-function Rings() {
+/** Respects the system's reduce-motion setting for the looping demos. */
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduced);
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduced);
+    return () => subscription.remove();
+  }, []);
+  return reduced;
+}
+
+/* ---------- Small building blocks for the previews ---------- */
+
+function Phone({ host, glow }: { host?: boolean; glow?: Animated.AnimatedInterpolation<number> | Animated.Value }) {
+  const styles = useStyles();
   return (
-    <View style={styles.rings} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <View style={[styles.ring, { width: 176, height: 176, opacity: 0.35 }]} />
-      <View style={[styles.ring, { width: 112, height: 112, opacity: 0.7 }]} />
-      <View style={styles.dot} />
+    <View style={[styles.phone, host && styles.phoneHost]}>
+      {glow && <Animated.View style={[styles.phoneGlow, { opacity: glow }]} />}
+      <View style={[styles.phoneNotch, host && styles.phoneNotchHost]} />
     </View>
   );
 }
 
+/** A stylised QR code: three finder squares and a fixed scatter of modules. */
+const QR_DOTS = [[3, 0], [5, 1], [4, 3], [6, 3], [3, 4], [0, 4], [1, 6], [4, 5], [6, 6], [5, 4], [3, 6], [2, 4]];
+function QrMock({ size }: { size: number }) {
+  const styles = useStyles();
+  const cell = size / 7;
+  const finder = (left: number, top: number) => (
+    <View key={`${left}-${top}`} style={[styles.finder, { left: left * cell, top: top * cell, width: cell * 2.4, height: cell * 2.4, borderWidth: cell * 0.45 }]} />
+  );
+  return (
+    <View style={[styles.qr, { width: size, height: size }]}>
+      {finder(0, 0)}
+      {finder(4.6, 0)}
+      {finder(0, 4.6)}
+      {QR_DOTS.map(([x, y]) => (
+        <View key={`${x}${y}`} style={[styles.qrDot, { left: x * cell, top: y * cell, width: cell * 0.9, height: cell * 0.9 }]} />
+      ))}
+    </View>
+  );
+}
+
+function TapHint({ label }: { label: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.hint}>
+      <View style={styles.hintDot} />
+      <Text style={styles.hintLabel}>{label}</Text>
+    </View>
+  );
+}
+
+/* ---------- 1. One sound reaches every phone at once ---------- */
+
+function SyncPreview({ active }: PreviewProps) {
+  const styles = useStyles();
+  const reduced = useReducedMotion();
+  const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!active || reduced) return;
+    pulse.setValue(0);
+    const loop = Animated.loop(Animated.timing(pulse, { toValue: 1, duration: 1800, easing: Easing.out(Easing.quad), useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [active, reduced, pulse]);
+
+  // The side phones light up at the same instant, when the ring reaches them.
+  const arrive = pulse.interpolate({ inputRange: [0, 0.42, 0.5, 0.85, 1], outputRange: [0, 0, 1, 0.15, 0] });
+  return (
+    <View style={styles.previewCenter}>
+      <View style={styles.phonesRow}>
+        <View pointerEvents="none" style={styles.ringLayer}>
+        {[0, 1].map((ring) => (
+          <Animated.View
+            key={ring}
+            style={[styles.ring, {
+              opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [ring ? 0.25 : 0.45, 0] }),
+              transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.3, ring ? 2.6 : 2] }) }],
+            }]}
+          />
+        ))}
+        </View>
+        <Phone glow={reduced ? undefined : arrive} />
+        <Phone host />
+        <Phone glow={reduced ? undefined : arrive} />
+      </View>
+      <View style={styles.legend}>
+        <Text style={styles.legendText}>Friend</Text>
+        <Text style={[styles.legendText, styles.legendStrong]}>You</Text>
+        <Text style={styles.legendText}>Friend</Text>
+      </View>
+    </View>
+  );
+}
+
+/* ---------- 2. Start a party (tap to try) ---------- */
+
+function HostPreview({ active }: PreviewProps) {
+  const styles = useStyles();
+  const [live, setLive] = useState(false);
+  const appear = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (active) return;
+    setLive(false);
+    appear.setValue(0);
+  }, [active, appear]);
+
+  const start = () => {
+    setLive(true);
+    Animated.spring(appear, { toValue: 1, ...settleSpring }).start();
+  };
+
+  return (
+    <View style={styles.previewCenter}>
+      <View style={styles.miniScreen}>
+        <Text style={styles.miniTitle}>Party</Text>
+        <View style={styles.miniStatus}>
+          <View style={[styles.statusDot, live && styles.statusDotOn]} />
+          <Text style={styles.miniCaption}>{live ? 'Live · waiting for friends' : 'Not started'}</Text>
+        </View>
+        <View style={styles.miniBody}>
+          {live ? (
+            <Animated.View style={{ opacity: appear, transform: [{ scale: appear.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] }}>
+              <QrMock size={112} />
+            </Animated.View>
+          ) : (
+            <PressableScale accessibilityRole="button" accessibilityLabel="Try starting a party" onPress={start} style={styles.miniButton}>
+              <Text style={styles.miniButtonLabel}>Host a party</Text>
+            </PressableScale>
+          )}
+        </View>
+      </View>
+      {!live && <TapHint label="Tap to try" />}
+    </View>
+  );
+}
+
+/* ---------- 3. Friends scan and join ---------- */
+
+const FRIENDS = ['Maya', 'Arjun', 'Zoe'];
+
+function JoinPreview({ active }: PreviewProps) {
+  const styles = useStyles();
+  const { c } = useTheme();
+  const reduced = useReducedMotion();
+  const sweep = useRef(new Animated.Value(0)).current;
+  const joined = useRef(FRIENDS.map(() => new Animated.Value(reduced ? 1 : 0))).current;
+  const [found, setFound] = useState(false);
+
+  useEffect(() => {
+    if (!active) return;
+    if (reduced) {
+      setFound(true);
+      joined.forEach((value) => value.setValue(1));
+      return;
+    }
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      setFound(false);
+      sweep.setValue(0);
+      joined.forEach((value) => value.setValue(0));
+      Animated.sequence([
+        Animated.timing(sweep, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+      ]).start(() => {
+        if (cancelled) return;
+        setFound(true);
+        Animated.stagger(180, joined.map((value) => Animated.spring(value, { toValue: 1, ...settleSpring }))).start();
+      });
+    };
+    run();
+    const timer = setInterval(run, 4200);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [active, reduced, sweep, joined]);
+
+  return (
+    <View style={styles.previewCenter}>
+      <View style={styles.viewfinder}>
+        <QrMock size={92} />
+        {!found && <Animated.View style={[styles.scanLine, { transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [-52, 52] }) }] }]} />}
+        {found && (
+          <View style={styles.found}>
+            <Text style={styles.foundLabel}>✓ Joined</Text>
+          </View>
+        )}
+        {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => <View key={corner} style={[styles.corner, styles[corner]]} />)}
+      </View>
+      <View style={styles.friendRow}>
+        {FRIENDS.map((name, index) => (
+          <Animated.View
+            key={name}
+            style={[styles.friend, {
+              opacity: joined[index],
+              transform: [{ translateY: joined[index].interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+            }]}
+          >
+            <View style={[styles.avatar, { backgroundColor: c.tints[index].bg }]}>
+              <Text style={[styles.avatarLetter, { color: c.tints[index].ink }]}>{name[0]}</Text>
+            </View>
+            <Text style={styles.friendName}>{name}</Text>
+          </Animated.View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/* ---------- 4. Line up the timing (tap to sync) ---------- */
+
+const BARS = [10, 22, 34, 18, 40, 26, 14, 30, 44, 20, 12, 28, 38, 16, 24, 32];
+const OUT_OF_STEP = 18;
+
+function Wave({ offset, color }: { offset?: Animated.Value; color: string }) {
+  const styles = useStyles();
+  return (
+    <Animated.View style={[styles.wave, offset && { transform: [{ translateX: offset }] }]}>
+      {BARS.map((height, index) => (
+        <View key={index} style={[styles.bar, { height, backgroundColor: color }]} />
+      ))}
+    </Animated.View>
+  );
+}
+
+function TimingPreview({ active }: PreviewProps) {
+  const styles = useStyles();
+  const { c } = useTheme();
+  const offset = useRef(new Animated.Value(OUT_OF_STEP)).current;
+  const [synced, setSynced] = useState(false);
+
+  useEffect(() => {
+    if (active) return;
+    setSynced(false);
+    offset.setValue(OUT_OF_STEP);
+  }, [active, offset]);
+
+  const sync = () => {
+    setSynced(true);
+    Animated.spring(offset, { toValue: 0, stiffness: 120, damping: 18, mass: 1, useNativeDriver: true }).start();
+  };
+
+  return (
+    <View style={styles.previewCenter}>
+      <View style={styles.timingCard}>
+        <View style={styles.waveRow}>
+          <Text style={styles.waveLabel}>You</Text>
+          <View style={styles.waveClip}><Wave color={c.accent} /></View>
+        </View>
+        <View style={styles.waveRow}>
+          <Text style={styles.waveLabel}>Maya</Text>
+          <View style={styles.waveClip}><Wave color={c.tints[0].ink} offset={offset} /></View>
+        </View>
+        <View style={styles.timingFooter}>
+          <View style={[styles.chip, synced && styles.chipOk]}>
+            <Text style={[styles.chipLabel, synced && styles.chipOkLabel]}>{synced ? 'In sync' : '42 ms late'}</Text>
+          </View>
+          <PressableScale accessibilityRole="button" accessibilityLabel="Try syncing" onPress={sync} style={[styles.miniButton, styles.smallButton]}>
+            <Text style={styles.miniButtonLabel}>{synced ? 'Synced' : 'Sync'}</Text>
+          </PressableScale>
+        </View>
+      </View>
+      {!synced && <TapHint label="Tap Sync" />}
+    </View>
+  );
+}
+
+/* ---------- 5. Play anything ---------- */
+
+function PlayPreview(_props: PreviewProps) {
+  const styles = useStyles();
+  const [share, setShare] = useState(false);
+  const thumb = useRef(new Animated.Value(0)).current;
+  const [trackWidth, setTrackWidth] = useState(0);
+
+  const choose = (next: boolean) => {
+    setShare(next);
+    Animated.timing(thumb, { toValue: next ? 1 : 0, duration: 320, easing: PAGE_EASING, useNativeDriver: true }).start();
+  };
+
+  return (
+    <View style={styles.previewCenter}>
+      <View style={styles.segmented} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
+        <Animated.View
+          style={[styles.segmentThumb, {
+            width: (trackWidth - 8) / 2,
+            transform: [{ translateX: thumb.interpolate({ inputRange: [0, 1], outputRange: [0, (trackWidth - 8) / 2] }) }],
+          }]}
+        />
+        {[['Library', false], ['Phone audio', true]].map(([label, value]) => (
+          <View key={String(label)} style={styles.segmentSlot}>
+            <PressableScale accessibilityRole="button" onPress={() => choose(Boolean(value))} style={styles.segment}>
+              <Text style={[styles.segmentLabel, share === value && styles.segmentLabelOn]}>{String(label)}</Text>
+            </PressableScale>
+          </View>
+        ))}
+      </View>
+      <View style={styles.deck}>
+        <View style={styles.deckTile}><Text style={styles.deckLetter}>{share ? '◉' : 'A'}</Text></View>
+        <View style={styles.deckText}>
+          <Text style={styles.deckTitle}>{share ? 'Phone audio' : 'addiction'}</Text>
+          <Text style={styles.deckSub}>{share ? 'Live from this phone' : 'MP3 · 320 kbps'}</Text>
+        </View>
+        <View style={styles.deckPlay}><View style={styles.deckTriangle} /></View>
+      </View>
+      <View style={styles.pills}>
+        <Text style={styles.pill}>Full quality</Text>
+        <Text style={styles.pill}>No internet needed</Text>
+      </View>
+    </View>
+  );
+}
+
+const SLIDES: Slide[] = [
+  {
+    key: 'sync',
+    title: ['Every phone, ', 'one', ' sound'],
+    body: 'Huddle plays music on all your friends\' phones at exactly the same moment. No speaker needed.',
+    Preview: SyncPreview,
+  },
+  {
+    key: 'host',
+    title: ['Start a ', 'party', ''],
+    body: 'Your phone plays the music and shows a code for friends to scan.',
+    Preview: HostPreview,
+  },
+  {
+    key: 'join',
+    title: ['Friends ', 'scan', ' and join'],
+    body: 'Any phone camera works, no app needed. Everyone just joins the same Wi-Fi or your hotspot.',
+    Preview: JoinPreview,
+  },
+  {
+    key: 'timing',
+    title: ['Line up the ', 'timing', ''],
+    body: 'Tap Sync everyone. Huddle listens to each phone for about 10 seconds and lines them all up.',
+    Preview: TimingPreview,
+  },
+  {
+    key: 'play',
+    title: ['Play ', 'anything', ''],
+    body: 'Songs from your library at full quality, or live sound from any app on this phone.',
+    Preview: PlayPreview,
+  },
+];
+
 export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
+  const styles = useStyles();
   const { width } = useWindowDimensions();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrollX = useRef(new Animated.Value(0)).current;
@@ -92,12 +400,7 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
   const goTo = (index: number) => {
     glide.stopAnimation();
     glide.setValue(offset.current);
-    Animated.timing(glide, {
-      toValue: index * width,
-      duration: PAGE_MS,
-      easing: PAGE_EASING,
-      useNativeDriver: false,
-    }).start();
+    Animated.timing(glide, { toValue: index * width, duration: PAGE_MS, easing: PAGE_EASING, useNativeDriver: false }).start();
   };
   const onSettle = (event: NativeSyntheticEvent<NativeScrollEvent>) =>
     setPage(Math.round(event.nativeEvent.contentOffset.x / width));
@@ -107,27 +410,18 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
     outputRange: values,
     extrapolate: 'clamp',
   });
-  const backIn = onPage(0, 1, [0, 1]);
-  const lastIn = onPage(last - 1, last, [0, 1]);
 
   return (
     <View style={styles.screen}>
       <View style={styles.top}>
-        <View style={styles.topLeft}>
-          {/* The logo hands over to Back as you leave the first page. */}
-          <Animated.Text style={[styles.brand, { opacity: onPage(0, 1, [1, 0]) }]}>Huddle</Animated.Text>
-          <Animated.View
-            pointerEvents={page > 0 ? 'auto' : 'none'}
-            style={[styles.backWrap, { opacity: backIn, transform: [{ translateX: onPage(0, 1, [-12, 0]) }] }]}
-          >
-            <PressableScale accessibilityRole="button" accessibilityLabel="Previous page" onPress={() => goTo(page - 1)} style={styles.back}>
-              <Text style={styles.backLabel}>‹ Back</Text>
-            </PressableScale>
-          </Animated.View>
-        </View>
+        <Animated.View pointerEvents={page > 0 ? 'auto' : 'none'} style={{ opacity: onPage(0, 1, [0, 1]) }}>
+          <PressableScale accessibilityRole="button" accessibilityLabel="Previous page" onPress={() => goTo(page - 1)} style={styles.topButton}>
+            <Text style={styles.topLabel}>Back</Text>
+          </PressableScale>
+        </Animated.View>
         <Animated.View pointerEvents={page < last ? 'auto' : 'none'} style={{ opacity: onPage(last - 1, last, [1, 0]) }}>
-          <PressableScale accessibilityRole="button" onPress={() => goTo(last)} style={styles.skip}>
-            <Text style={styles.skipLabel}>Skip</Text>
+          <PressableScale accessibilityRole="button" onPress={() => goTo(last)} style={styles.topButton}>
+            <Text style={[styles.topLabel, styles.skipLabel]}>Skip</Text>
           </PressableScale>
         </Animated.View>
       </View>
@@ -146,20 +440,18 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
           const range = [(index - 1) * width, index * width, (index + 1) * width];
           // Text drifts a little slower than the page, which gives the swipe depth.
           const shift = scrollX.interpolate({ inputRange: range, outputRange: [width * PARALLAX, 0, -width * PARALLAX] });
-          const fade = scrollX.interpolate({ inputRange: range, outputRange: [DIM, 1, DIM] });
+          const fade = scrollX.interpolate({ inputRange: range, outputRange: [0, 1, 0] });
+          const Preview = slide.Preview;
           return (
-            <View key={slide.title} style={[styles.slide, { width }]}>
-              {index === 0 && <Rings />}
-              <Animated.View style={{ opacity: fade, transform: [{ translateX: shift }] }}>
-                <Text style={styles.step}>{String(index + 1).padStart(2, '0')}</Text>
-                <Text style={styles.title} accessibilityRole="header">{slide.title}</Text>
+            <View key={slide.key} style={[styles.slide, { width }]}>
+              <Animated.View style={[styles.preview, { opacity: fade }]}>
+                <Preview active={page === index} />
+              </Animated.View>
+              <Animated.View style={[styles.copy, { opacity: fade, transform: [{ translateX: shift }] }]}>
+                <Text style={styles.title} accessibilityRole="header">
+                  {slide.title[0]}<Text style={styles.accentWord}>{slide.title[1]}</Text>{slide.title[2]}
+                </Text>
                 <Text style={styles.body}>{slide.body}</Text>
-                {slide.steps?.map((step) => (
-                  <View key={step} style={styles.stepRow}>
-                    <View style={styles.bullet} />
-                    <Text style={styles.stepText}>{step}</Text>
-                  </View>
-                ))}
               </Animated.View>
             </View>
           );
@@ -168,7 +460,7 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
 
       <View style={styles.bottom}>
         <View style={styles.dots} accessibilityLabel={`Page ${page + 1} of ${SLIDES.length}`}>
-          {SLIDES.map((slide) => <View key={slide.title} style={styles.pageDot} />)}
+          {SLIDES.map((slide) => <View key={slide.key} style={styles.pageDot} />)}
           {/* One pill glides between the dots, tracking the swipe exactly. */}
           <Animated.View
             style={[styles.activeDot, {
@@ -183,32 +475,23 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
           />
         </View>
 
-        {/* Both sets stay mounted in one fixed slot and trade places as you reach the end. */}
+        {/* Both sets stay mounted in one slot and trade places as you reach the end. */}
         <View style={styles.actions}>
           <Animated.View
             pointerEvents={page < last ? 'auto' : 'none'}
-            style={[styles.nextLayer, {
-              opacity: onPage(last - 1, last, [1, 0]),
-              transform: [{ translateY: onPage(last - 1, last, [0, 16]) }],
-            }]}
+            style={[styles.layer, { opacity: onPage(last - 1, last, [1, 0]) }]}
           >
-            <PressableScale accessibilityRole="button" onPress={() => goTo(page + 1)} style={styles.primary}>
-              <Text style={styles.primaryLabel}>Next</Text>
-            </PressableScale>
+            <Button label="Next" onPress={() => goTo(page + 1)} />
           </Animated.View>
           <Animated.View
             pointerEvents={page === last ? 'auto' : 'none'}
-            style={[styles.choices, {
-              opacity: lastIn,
-              transform: [{ translateY: onPage(last - 1, last, [24, 0]) }, { scale: onPage(last - 1, last, [0.97, 1]) }],
+            style={[styles.layer, styles.choices, {
+              opacity: onPage(last - 1, last, [0, 1]),
+              transform: [{ translateY: onPage(last - 1, last, [12, 0]) }],
             }]}
           >
-            <PressableScale accessibilityRole="button" onPress={() => onChoose('host')} style={styles.primary}>
-              <Text style={styles.primaryLabel}>Host a party</Text>
-            </PressableScale>
-            <PressableScale accessibilityRole="button" onPress={() => onChoose('guest')} style={styles.secondary}>
-              <Text style={styles.secondaryLabel}>Join a party</Text>
-            </PressableScale>
+            <Button label="Host a party" onPress={() => onChoose('host')} />
+            <Button kind="secondary" label="Join a party" onPress={() => onChoose('guest')} />
           </Animated.View>
         </View>
       </View>
@@ -216,42 +499,108 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
-  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: 16 },
-  brand: { position: 'absolute', color: colors.lime, fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
-  topLeft: { minHeight: 44, minWidth: 96, justifyContent: 'center' },
-  backWrap: { position: 'absolute', left: -12 },
-  back: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
-  backLabel: { color: colors.text, fontSize: 17, fontWeight: '700' },
-  skip: { minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
-  skipLabel: { color: colors.muted, fontSize: 16, fontWeight: '600' },
-  slide: { flex: 1, justifyContent: 'center', paddingHorizontal: 28 },
-  rings: { alignSelf: 'center', width: 176, height: 176, alignItems: 'center', justifyContent: 'center', marginBottom: 40 },
-  ring: { position: 'absolute', borderRadius: 999, borderWidth: 10, borderColor: colors.lime },
-  dot: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.lime },
-  step: { color: colors.lime, fontSize: 16, fontWeight: '800', letterSpacing: 2, marginBottom: 12 },
-  title: { color: colors.text, fontSize: 40, lineHeight: 44, fontWeight: '800', letterSpacing: -1.2, marginBottom: 16 },
-  body: { color: colors.muted, fontSize: 17, lineHeight: 25, marginBottom: 16 },
-  stepRow: { flexDirection: 'row', gap: 12, marginTop: 10 },
-  bullet: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.lime, marginTop: 8 },
-  stepText: { flex: 1, color: colors.text, fontSize: 16, lineHeight: 23 },
-  bottom: { paddingHorizontal: 24, paddingBottom: 40, gap: 20 },
+const useStyles = makeStyles((c) => ({
+  screen: { flex: 1, backgroundColor: c.bg },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 8, minHeight: 52 },
+  topButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
+  topLabel: { ...type.headline, color: c.text },
+  skipLabel: { ...type.subhead, fontSize: 15, color: c.text2 },
+  slide: { flex: 1, justifyContent: 'center', paddingHorizontal: 24, gap: 28 },
+  preview: { height: PREVIEW_HEIGHT, justifyContent: 'center' },
+  copy: { gap: 10 },
+  title: { ...type.largeTitle, color: c.text },
+  accentWord: { ...font.accent, fontSize: 34, color: c.text },
+  body: { ...type.body, color: c.text2 },
+  bottom: { paddingHorizontal: 20, paddingBottom: 28, gap: 22 },
   dots: { flexDirection: 'row', alignSelf: 'center', gap: DOT_GAP },
-  pageDot: { width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: colors.lime, opacity: 0.3 },
-  activeDot: {
-    position: 'absolute',
-    left: 0,
-    width: DOT_ACTIVE,
-    height: DOT,
-    borderRadius: DOT / 2,
-    backgroundColor: colors.lime,
+  pageDot: { width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: c.line },
+  activeDot: { position: 'absolute', left: 0, width: DOT_ACTIVE, height: DOT, borderRadius: DOT / 2, backgroundColor: c.accent },
+  actions: { height: 54 * 2 + 10 },
+  layer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  choices: { gap: 10 },
+
+  previewCenter: { alignItems: 'center', justifyContent: 'center', gap: 16 },
+  // Sync
+  phonesRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28, height: 170 },
+  ringLayer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
+  ring: { position: 'absolute', width: 140, height: 140, borderRadius: 70, borderWidth: 2, borderColor: c.accent },
+  phone: { width: 58, height: 100, borderRadius: 16, borderWidth: 2, borderColor: c.line, backgroundColor: c.surface, overflow: 'hidden', alignItems: 'center' },
+  phoneHost: { width: 66, height: 116, backgroundColor: c.accent, borderColor: c.accent },
+  phoneGlow: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.accent },
+  phoneNotch: { width: 16, height: 4, borderRadius: 2, backgroundColor: c.line, marginTop: 7 },
+  phoneNotchHost: { backgroundColor: 'rgba(28, 26, 22, 0.25)' },
+  legend: { flexDirection: 'row', gap: 46 },
+  legendText: { ...type.caption, color: c.text3 },
+  legendStrong: { color: c.text },
+  // Host
+  miniScreen: { width: 220, padding: 18, gap: 6, borderRadius: 28, backgroundColor: c.surface },
+  miniTitle: { ...type.headline, color: c.text },
+  miniStatus: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: c.text3 },
+  statusDotOn: { backgroundColor: c.success },
+  miniCaption: { ...type.caption, color: c.text2 },
+  miniBody: { height: 140, alignItems: 'center', justifyContent: 'center' },
+  miniButton: { minHeight: 44, paddingHorizontal: 20, borderRadius: 999, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' },
+  miniButtonLabel: { ...type.subhead, ...font.semibold, color: c.onAccent },
+  smallButton: { minHeight: 36, paddingHorizontal: 16 },
+  qr: { backgroundColor: '#FFFFFF', borderRadius: 10 },
+  finder: { position: 'absolute', borderColor: '#1C1A16', borderRadius: 3 },
+  qrDot: { position: 'absolute', backgroundColor: '#1C1A16', borderRadius: 2 },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.accentSoft },
+  hintDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.accentInk },
+  hintLabel: { ...type.caption, color: c.accentInk },
+  // Join
+  viewfinder: { width: 150, height: 150, borderRadius: 30, backgroundColor: c.surface2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  scanLine: { position: 'absolute', left: 18, right: 18, height: 2, borderRadius: 1, backgroundColor: c.accent },
+  found: { position: 'absolute', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.success },
+  foundLabel: { ...type.caption, color: '#FFFFFF' },
+  corner: { position: 'absolute', width: 26, height: 26, borderColor: c.accent },
+  tl: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 30 },
+  tr: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 30 },
+  bl: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 30 },
+  br: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 30 },
+  friendRow: { flexDirection: 'row', gap: 18 },
+  friend: { alignItems: 'center', gap: 6 },
+  avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  avatarLetter: { ...type.headline },
+  friendName: { ...type.caption, color: c.text2 },
+  // Timing
+  timingCard: { width: 280, padding: 18, gap: 14, borderRadius: 24, backgroundColor: c.surface },
+  waveRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  waveLabel: { ...type.caption, width: 36, color: c.text2 },
+  waveClip: { flex: 1, height: 48, overflow: 'hidden', justifyContent: 'center' },
+  wave: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  bar: { width: 6, borderRadius: 3 },
+  timingFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: c.surface2 },
+  chipOk: { backgroundColor: c.accentSoft },
+  chipLabel: { ...type.caption, color: c.text2 },
+  chipOkLabel: { color: c.success },
+  // Play
+  segmented: { flexDirection: 'row', width: 280, padding: 4, borderRadius: 14, backgroundColor: c.surface2 },
+  segmentThumb: { position: 'absolute', top: 4, bottom: 4, left: 4, borderRadius: 10, backgroundColor: c.surface },
+  segmentSlot: { flex: 1 },
+  segment: { minHeight: 38, alignItems: 'center', justifyContent: 'center' },
+  segmentLabel: { ...type.subhead, color: c.text2 },
+  segmentLabelOn: { ...font.semibold, color: c.text },
+  deck: { flexDirection: 'row', alignItems: 'center', gap: 12, width: 280, padding: 10, borderRadius: 22, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line },
+  deckTile: { width: 44, height: 44, borderRadius: 12, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' },
+  deckLetter: { ...type.headline, color: c.onAccent },
+  deckText: { flex: 1 },
+  deckTitle: { ...type.headline, fontSize: 15, color: c.text },
+  deckSub: { ...type.caption, color: c.text2 },
+  deckPlay: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  deckTriangle: {
+    width: 0,
+    height: 0,
+    marginLeft: 4,
+    borderTopWidth: 9,
+    borderBottomWidth: 9,
+    borderLeftWidth: 14,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+    borderLeftColor: c.text,
   },
-  actions: { height: BUTTON_HEIGHT * 2 + BUTTON_GAP },
-  nextLayer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  choices: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: BUTTON_GAP },
-  primary: { minHeight: BUTTON_HEIGHT, borderRadius: 16, backgroundColor: colors.lime, alignItems: 'center', justifyContent: 'center' },
-  primaryLabel: { color: colors.bg, fontSize: 18, fontWeight: '800' },
-  secondary: { minHeight: BUTTON_HEIGHT, borderRadius: 16, backgroundColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  secondaryLabel: { color: colors.text, fontSize: 18, fontWeight: '700' },
-});
+  pills: { flexDirection: 'row', gap: 8 },
+  pill: { ...type.caption, color: c.text2, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.surface2, overflow: 'hidden' },
+}));
