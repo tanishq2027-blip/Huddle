@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, Guest, PlayState, ServerMessage } from '../shared/protocol.ts';
 import { goNext, goPrevious, removeTrack, select } from '../shared/playlist.ts';
+import { forgetArtwork, readArtwork } from './artwork.ts';
 import { createClickTrack } from './click-track.ts';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -36,6 +37,7 @@ const STATIC_FILES: Record<string, [string, string]> = {
   '/style.css': ['public/style.css', 'text/css; charset=utf-8'],
   '/build/guest.js': ['public/build/guest.js', 'text/javascript; charset=utf-8'],
   '/build/host.js': ['public/build/host.js', 'text/javascript; charset=utf-8'],
+  '/backdrop.png': ['public/backdrop.png', 'image/png'],
   '/fonts/sans-400.woff2': ['public/fonts/sans-400.woff2', 'font/woff2'],
   '/fonts/sans-500.woff2': ['public/fonts/sans-500.woff2', 'font/woff2'],
   '/fonts/sans-600.woff2': ['public/fonts/sans-600.woff2', 'font/woff2'],
@@ -100,6 +102,7 @@ async function handleUpload(request: IncomingMessage, response: ServerResponse, 
   if (!isLoopback(request) || !request.headers['x-huddle-upload']) return send(response, 403, 'Host only');
   if (!(extname(name).toLowerCase() in AUDIO_TYPES)) return send(response, 415, 'Use an MP3, M4A, AAC, WAV, FLAC or OGG file');
   await pipeline(request, createWriteStream(join(MUSIC_DIR, name)));
+  forgetArtwork(join(MUSIC_DIR, name));
   broadcast({ type: 'tracks', tracks: listTracks() });
   send(response, 201, 'Added');
 }
@@ -134,6 +137,14 @@ const server = createServer((request, response) => {
     const name = url.searchParams.get('name') ?? '';
     if (!listTracks().includes(name)) return send(response, 404, 'Not found');
     return send(response, 200, JSON.stringify({ size: statSync(join(MUSIC_DIR, name)).size }), 'application/json');
+  }
+  if (url.pathname === '/api/art') {
+    const name = url.searchParams.get('name') ?? '';
+    const artwork = listTracks().includes(name) ? readArtwork(join(MUSIC_DIR, name)) : null;
+    if (!artwork) return send(response, 404, 'No artwork');
+    response.writeHead(200, { 'content-type': artwork.type, 'cache-control': 'max-age=3600' });
+    response.end(artwork.data);
+    return;
   }
   if (url.pathname.startsWith('/audio/')) {
     const name = decodeURIComponent(url.pathname.slice('/audio/'.length));
@@ -236,6 +247,7 @@ function handleHostCommand(message: ClientMessage) {
     const wasPlaying = state.playing;
     const outcome = removeTrack(state, message.track, listTracks());
     rmSync(join(MUSIC_DIR, basename(message.track)), { force: true });
+    forgetArtwork(join(MUSIC_DIR, basename(message.track)));
     if (outcome === 'switched' && wasPlaying) startFrom(0);
     else if (outcome !== 'none') pausedAt(0);
     broadcast({ type: 'tracks', tracks: listTracks() });

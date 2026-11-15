@@ -79,26 +79,27 @@ export function ModePicker({ onChoose, onIntro }: { onChoose: (mode: Mode) => vo
 }
 
 const useStyles = makeStyles((c) => ({
-  screen: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 20, paddingBottom: 24 },
+  screen: { flex: 1, backgroundColor: 'transparent', paddingHorizontal: 20, paddingBottom: 24 },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12, marginRight: -8 },
   mark: { width: 40, height: 40, borderRadius: 12, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
   markDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.onAccent, marginRight: -2 },
   markRing: { width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: c.onAccent, marginLeft: -2 },
   middle: { flex: 1, justifyContent: 'center', gap: 28 },
-  title: { ...type.largeTitle, color: c.text },
-  accentWord: { ...font.accent, fontSize: 34 },
+  // The serif accent word is taller than the sans; a roomier line keeps its tails from being cut.
+  title: { ...type.largeTitle, lineHeight: 42, paddingBottom: 2, color: c.text },
+  accentWord: { ...font.accent, fontSize: 34, lineHeight: 42 },
   lead: { ...type.body, color: c.text2, marginTop: 8 },
   choices: { gap: 12 },
   card: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderRadius: 22, backgroundColor: c.surface },
   hostCard: { backgroundColor: c.accent },
   badge: { width: 44, height: 44, borderRadius: 14, backgroundColor: c.surface2, alignItems: 'center', justifyContent: 'center' },
-  hostBadge: { backgroundColor: 'rgba(28, 26, 22, 0.1)' },
+  hostBadge: { backgroundColor: 'rgba(4, 6, 7, 0.12)' },
   badgeHost: { width: 16, height: 16, borderRadius: 8, backgroundColor: c.onAccent },
   badgeJoin: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: c.text },
   cardText: { flex: 1, gap: 2 },
   cardTitle: { ...type.headline, color: c.text },
   hostText: { color: c.onAccent },
   cardDetail: { ...type.subhead, color: c.text2 },
-  hostDetail: { color: 'rgba(28, 26, 22, 0.7)' },
+  hostDetail: { color: 'rgba(4, 6, 7, 0.72)' },
   chevron: { ...font.regular, fontSize: 28, color: c.text3, marginTop: -4 },
 }));

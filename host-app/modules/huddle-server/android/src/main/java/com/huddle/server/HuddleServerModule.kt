@@ -85,6 +85,10 @@ class HuddleServerModule : Module() {
         // No grey scrim behind the status and navigation bars; the app paints its own colours there.
         window.isStatusBarContrastEnforced = false
         window.isNavigationBarContrastEnforced = false
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (android.os.Build.VERSION.SDK_INT >= 35) {
           window.decorView.setRequestedFrameRate(android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
         }

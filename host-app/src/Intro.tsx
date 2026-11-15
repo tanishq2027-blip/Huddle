@@ -11,10 +11,9 @@ export type Mode = 'host' | 'guest';
 type PreviewProps = { active: boolean };
 type Slide = { key: string; title: [string, string, string]; body: string; Preview: (props: PreviewProps) => ReactNode };
 
-const DOT = 7;
-const DOT_ACTIVE = 22;
-const DOT_GAP = 8;
-const DOT_STEP = DOT + DOT_GAP;
+/** Page indicator: one short segment per page that fills as you reach it. */
+const SEGMENT = 30;
+const SEGMENT_GAP = 6;
 /** The iOS sheet curve: quick to start, long gentle settle. */
 const PAGE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
 const PAGE_MS = 460;
@@ -459,20 +458,23 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
       </Animated.ScrollView>
 
       <View style={styles.bottom}>
-        <View style={styles.dots} accessibilityLabel={`Page ${page + 1} of ${SLIDES.length}`}>
-          {SLIDES.map((slide) => <View key={slide.key} style={styles.pageDot} />)}
-          {/* One pill glides between the dots, tracking the swipe exactly. */}
-          <Animated.View
-            style={[styles.activeDot, {
-              transform: [{
-                translateX: scrollX.interpolate({
-                  inputRange: [0, last * width],
-                  outputRange: [(DOT - DOT_ACTIVE) / 2, last * DOT_STEP + (DOT - DOT_ACTIVE) / 2],
-                  extrapolate: 'clamp',
-                }),
-              }],
-            }]}
-          />
+        <View style={styles.segments} accessibilityLabel={`Page ${page + 1} of ${SLIDES.length}`}>
+          {SLIDES.map((slide, index) => (
+            <View key={slide.key} style={styles.pageSegment}>
+              {/* Fills from the left as the swipe reaches this page, tracking the finger exactly. */}
+              <Animated.View
+                style={[styles.pageSegmentFill, {
+                  transform: [{
+                    scaleX: scrollX.interpolate({
+                      inputRange: [(index - 1) * width, index * width],
+                      outputRange: [0, 1],
+                      extrapolate: 'clamp',
+                    }),
+                  }],
+                }]}
+              />
+            </View>
+          ))}
         </View>
 
         {/* Both sets stay mounted in one slot and trade places as you reach the end. */}
@@ -500,7 +502,7 @@ export function Intro({ onChoose }: { onChoose: (mode: Mode) => void }) {
 }
 
 const useStyles = makeStyles((c) => ({
-  screen: { flex: 1, backgroundColor: c.bg },
+  screen: { flex: 1, backgroundColor: 'transparent' },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 8, minHeight: 52 },
   topButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
   topLabel: { ...type.headline, color: c.text },
@@ -508,13 +510,14 @@ const useStyles = makeStyles((c) => ({
   slide: { flex: 1, justifyContent: 'center', paddingHorizontal: 24, gap: 28 },
   preview: { height: PREVIEW_HEIGHT, justifyContent: 'center' },
   copy: { gap: 10 },
-  title: { ...type.largeTitle, color: c.text },
-  accentWord: { ...font.accent, fontSize: 34, color: c.text },
+  // The serif accent word is taller than the sans; a roomier line keeps its tails from being cut.
+  title: { ...type.largeTitle, lineHeight: 42, paddingBottom: 2, color: c.text },
+  accentWord: { ...font.accent, fontSize: 34, lineHeight: 42, color: c.text },
   body: { ...type.body, color: c.text2 },
   bottom: { paddingHorizontal: 20, paddingBottom: 28, gap: 22 },
-  dots: { flexDirection: 'row', alignSelf: 'center', gap: DOT_GAP },
-  pageDot: { width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: c.line },
-  activeDot: { position: 'absolute', left: 0, width: DOT_ACTIVE, height: DOT, borderRadius: DOT / 2, backgroundColor: c.accent },
+  segments: { flexDirection: 'row', alignSelf: 'center', gap: SEGMENT_GAP },
+  pageSegment: { width: SEGMENT, height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: c.line },
+  pageSegmentFill: { flex: 1, borderRadius: 2, backgroundColor: c.accent, transformOrigin: 'left' },
   actions: { height: 54 * 2 + 10 },
   layer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   choices: { gap: 10 },
@@ -528,7 +531,7 @@ const useStyles = makeStyles((c) => ({
   phoneHost: { width: 66, height: 116, backgroundColor: c.accent, borderColor: c.accent },
   phoneGlow: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.accent },
   phoneNotch: { width: 16, height: 4, borderRadius: 2, backgroundColor: c.line, marginTop: 7 },
-  phoneNotchHost: { backgroundColor: 'rgba(28, 26, 22, 0.25)' },
+  phoneNotchHost: { backgroundColor: 'rgba(4, 6, 7, 0.25)' },
   legend: { flexDirection: 'row', gap: 46 },
   legendText: { ...type.caption, color: c.text3 },
   legendStrong: { color: c.text },
@@ -544,8 +547,8 @@ const useStyles = makeStyles((c) => ({
   miniButtonLabel: { ...type.subhead, ...font.semibold, color: c.onAccent },
   smallButton: { minHeight: 36, paddingHorizontal: 16 },
   qr: { backgroundColor: '#FFFFFF', borderRadius: 10 },
-  finder: { position: 'absolute', borderColor: '#1C1A16', borderRadius: 3 },
-  qrDot: { position: 'absolute', backgroundColor: '#1C1A16', borderRadius: 2 },
+  finder: { position: 'absolute', borderColor: '#040607', borderRadius: 3 },
+  qrDot: { position: 'absolute', backgroundColor: '#040607', borderRadius: 2 },
   hint: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.accentSoft },
   hintDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.accentInk },
   hintLabel: { ...type.caption, color: c.accentInk },

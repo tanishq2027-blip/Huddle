@@ -34,15 +34,14 @@ export function ThemeToggle() {
     >
       {dark ? (
         <View style={styles.icon}>
-          {[0, 45, 90, 135].map((angle) => (
-            <View key={angle} style={[styles.ray, { backgroundColor: c.text, transform: [{ rotate: `${angle}deg` }] }]} />
+          {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
+            <View key={angle} style={[styles.ray, { backgroundColor: c.text, transform: [{ rotate: `${angle}deg` }, { translateY: -9 }] }]} />
           ))}
-          <View style={[styles.sunCore, { backgroundColor: c.bg, borderColor: c.text }]} />
+          <View style={[styles.sunCore, { borderColor: c.text }]} />
         </View>
       ) : (
         <View style={styles.icon}>
-          <View style={[styles.moon, { backgroundColor: c.text }]} />
-          <View style={[styles.moonCut, { backgroundColor: c.bg }]} />
+          <View style={[styles.moon, { borderColor: c.text }]} />
         </View>
       )}
     </PressableScale>
@@ -59,8 +58,8 @@ const useStyles = makeStyles((c) => ({
   plainLabel: { ...type.subhead, fontSize: 15, color: c.text2 },
   toggle: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   icon: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
-  ray: { position: 'absolute', width: 2, height: 20, borderRadius: 1 },
-  sunCore: { width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
-  moon: { position: 'absolute', width: 18, height: 18, borderRadius: 9 },
-  moonCut: { position: 'absolute', width: 15, height: 15, borderRadius: 7.5, top: 0, left: 8 },
+  ray: { position: 'absolute', width: 2, height: 4, borderRadius: 1 },
+  sunCore: { width: 10, height: 10, borderRadius: 5, borderWidth: 2 },
+  // A crescent: one thick edge of a ring, turned toward the corner.
+  moon: { width: 18, height: 18, borderRadius: 9, borderLeftWidth: 5, borderTopWidth: 1, borderBottomWidth: 1, borderRightWidth: 0, transform: [{ rotate: '30deg' }] },
 }));

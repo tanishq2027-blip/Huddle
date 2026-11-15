@@ -4,6 +4,15 @@ import type { ImageStyle, TextStyle, ViewStyle } from 'react-native';
 
 type AnyStyles = { readonly [key: string]: ViewStyle | TextStyle | ImageStyle };
 
+/** The palette: periwinkle, hyper magenta, ultrasonic blue, velvet purple and black. */
+export const brand = {
+  periwinkle: '#E3D9FC',
+  magenta: '#BF40FA',
+  ultrasonic: '#4928C2',
+  velvet: '#5B2A62',
+  ink: '#040607',
+};
+
 /** The same tokens as public/style.css, so native screens and web pages always match. */
 export type Palette = {
   bg: string;
@@ -21,54 +30,65 @@ export type Palette = {
   success: string;
   danger: string;
   scrim: string;
+  /** The floating tab bar: see-through, so the backdrop flows under it. */
+  island: string;
+  /** Moving backdrop: how strongly the blobs show, and the veil over them that keeps text readable. */
+  blob: number;
+  veil: string;
   tints: Array<{ bg: string; ink: string }>;
 };
 
 export const palettes: Record<'light' | 'dark', Palette> = {
   light: {
-    bg: '#FAF8F4',
-    surface: '#FFFFFF',
-    surface2: '#F2EFE8',
-    line: '#E7E2D8',
-    text: '#1C1A16',
-    text2: '#6B665C',
-    text3: '#9C968A',
-    accent: '#F5C33B',
-    accentPress: '#E3AE1F',
-    onAccent: '#1C1A16',
-    accentInk: '#8A6100',
-    accentSoft: '#FDF1CF',
-    success: '#2F9E6E',
-    danger: '#D9534F',
-    scrim: 'rgba(28, 26, 22, 0.32)',
+    bg: '#F5F2FD',
+    surface: 'rgba(255, 255, 255, 0.72)',
+    surface2: 'rgba(73, 40, 194, 0.07)',
+    line: 'rgba(73, 40, 194, 0.14)',
+    text: '#0E0A18',
+    text2: '#554B6E',
+    text3: '#8C83A6',
+    accent: brand.magenta,
+    accentPress: '#A92FE3',
+    onAccent: brand.ink,
+    accentInk: brand.ultrasonic,
+    accentSoft: 'rgba(191, 64, 250, 0.14)',
+    success: '#12936A',
+    danger: '#E0245E',
+    scrim: 'rgba(14, 10, 24, 0.36)',
+    island: 'rgba(255, 255, 255, 0.58)',
+    blob: 1,
+    veil: 'rgba(245, 242, 253, 0.62)',
     tints: [
-      { bg: '#E6DDF6', ink: '#5B4A86' },
-      { bg: '#DAF0E5', ink: '#2F6F52' },
-      { bg: '#FBE2D6', ink: '#8C4A2C' },
-      { bg: '#DCEAF7', ink: '#2F5B84' },
+      { bg: '#E3D9FC', ink: '#4928C2' },
+      { bg: '#F1D3FE', ink: '#8A1FB8' },
+      { bg: '#D8D0F6', ink: '#33198F' },
+      { bg: '#ECD6F0', ink: '#5B2A62' },
     ],
   },
   dark: {
-    bg: '#141311',
-    surface: '#1D1C19',
-    surface2: '#262420',
-    line: '#34312B',
-    text: '#F5F2EA',
-    text2: '#A8A296',
-    text3: '#75706A',
-    accent: '#F5C33B',
-    accentPress: '#FFD25E',
-    onAccent: '#1C1A16',
-    accentInk: '#F7CD55',
-    accentSoft: 'rgba(245, 195, 59, 0.14)',
-    success: '#4CC38A',
-    danger: '#F07167',
-    scrim: 'rgba(0, 0, 0, 0.5)',
+    bg: '#000000',
+    surface: 'rgba(14, 10, 22, 0.62)',
+    surface2: 'rgba(227, 217, 252, 0.08)',
+    line: 'rgba(227, 217, 252, 0.12)',
+    text: '#F4F0FF',
+    text2: '#B3A8CC',
+    text3: '#776D8C',
+    accent: brand.magenta,
+    accentPress: '#D06BFF',
+    onAccent: brand.ink,
+    accentInk: '#CF7BFF',
+    accentSoft: 'rgba(191, 64, 250, 0.2)',
+    success: '#3DDC97',
+    danger: '#FF4D8D',
+    scrim: 'rgba(0, 0, 0, 0.6)',
+    island: 'rgba(22, 14, 34, 0.58)',
+    blob: 1,
+    veil: 'rgba(0, 0, 0, 0.38)',
     tints: [
-      { bg: '#3A3348', ink: '#CBBCF0' },
-      { bg: '#2A3D34', ink: '#A6E0C2' },
-      { bg: '#43322A', ink: '#F2BFA6' },
-      { bg: '#2A3644', ink: '#AECDF0' },
+      { bg: '#231A3D', ink: '#C9B8FF' },
+      { bg: '#341447', ink: '#E4A3FF' },
+      { bg: '#1C1640', ink: '#A99BFF' },
+      { bg: '#2C1530', ink: '#E2B6EA' },
     ],
   },
 };

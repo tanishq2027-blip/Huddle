@@ -30,7 +30,7 @@ const SEEK_STEPS = 1000;
 const VOLUME_SEND_MS = 80;
 const PROFILE_KEY = 'huddle-sync-profile';
 /** A queue row swiped this far (share of its width), or flicked, is removed. */
-const SWIPE_REMOVE_SHARE = 0.35;
+const SWIPE_SHARE = 0.3;
 const SWIPE_VELOCITY = 0.11;
 /** Pastel tiles for songs and friends, picked by name so each keeps its colour. */
 const TINTS = 4;
@@ -56,6 +56,11 @@ const trackName = $<HTMLElement>('#track');
 const trackMeta = $<HTMLElement>('#track-meta');
 const art = $<HTMLElement>('#art');
 const artLetter = $<HTMLElement>('#art-letter');
+const artImage = $<HTMLImageElement>('#art-image');
+const queueSection = $<HTMLElement>('#queue-section');
+const librarySection = $<HTMLElement>('#library-section');
+const qrBig = $<HTMLElement>('#qr-big');
+const qrLink = $<HTMLElement>('#qr-link');
 const songControls = $<HTMLElement>('#song-controls');
 const shareControls = $<HTMLElement>('#share-controls');
 const elapsed = $<HTMLElement>('#elapsed');
@@ -66,7 +71,6 @@ const previousButtons = [$<HTMLButtonElement>('#previous'), $<HTMLButtonElement>
 const nextButtons = [$<HTMLButtonElement>('#next'), $<HTMLButtonElement>('#deck-next')];
 const deck = $<HTMLElement>('#deck');
 const deckOpen = $<HTMLButtonElement>('#deck-open');
-const deckTile = $<HTMLElement>('#deck-tile');
 const deckTitle = $<HTMLElement>('#deck-title');
 const deckSub = $<HTMLElement>('#deck-sub');
 const deckFill = $<HTMLElement>('#deck-fill');
@@ -123,6 +127,9 @@ const enterQueue = createEntranceTracker();
 const enterGuests = createEntranceTracker();
 
 const playerSheet = createSheet($<HTMLElement>('#player-layer'));
+const qrSheet = createSheet($<HTMLElement>('#qr-layer'), {
+  onClose: () => window.ReactNativeWebView?.postMessage('bright-off'),
+});
 const settingsSheet = createSheet($<HTMLElement>('#settings-layer'));
 const calibrationSheet = createSheet(calibrationLayer, {
   canClose: () => {
@@ -244,8 +251,10 @@ function renderPlayer(current: PlayState) {
   modeSongs.setAttribute('aria-pressed', String(!sharing));
   modeShare.setAttribute('aria-pressed', String(sharing));
   modeGroup.classList.toggle('second', sharing);
-  songControls.hidden = sharing;
   shareControls.hidden = !sharing;
+  queueSection.hidden = sharing;
+  librarySection.hidden = sharing;
+  songControls.hidden = current.live;
 
   const title = current.live ? 'Phone audio' : current.track ? songName(current.track) : 'Add a song to start';
   swapText(playerStatus, playerMessage(current));
@@ -254,7 +263,7 @@ function renderPlayer(current: PlayState) {
   if (!current.playing || current.live || !current.track) deckSub.textContent = current.track || current.live ? playerMessage(current) : 'Nothing playing';
   const letter = current.live ? '◉' : current.track ? initial(songName(current.track)) : '♪';
   artLetter.textContent = letter;
-  deckTile.textContent = letter;
+  showArt(current.live ? null : current.track);
   art.classList.toggle('playing', current.playing || current.live);
   deck.classList.toggle('playing', current.playing || current.live);
   renderTrackMeta(current);
@@ -295,13 +304,47 @@ function iconButton(icon: string, label: string, onClick: (button: HTMLButtonEle
   return button;
 }
 
-function tile(name: string, current: boolean): HTMLElement {
+const artUrl = (track: string) => `/api/art?name=${encodeURIComponent(track)}`;
+/** Songs whose file has no embedded cover, so the letter tile is used without asking again. */
+const noArt = new Set<string>();
+
+/** A song's embedded cover when it has one; otherwise its first letter on a palette tint. */
+function tile(name: string, current: boolean, track?: string): HTMLElement {
   const element = document.createElement('span');
   element.className = `tile tint-${tintOf(name)}`;
   element.classList.toggle('current', current);
   element.setAttribute('aria-hidden', 'true');
   element.textContent = initial(name);
+  if (track && !noArt.has(track)) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.src = artUrl(track);
+    image.addEventListener('load', () => element.classList.add('has-art'), { once: true });
+    image.addEventListener('error', () => {
+      noArt.add(track);
+      image.remove();
+    }, { once: true });
+    element.append(image);
+  }
   return element;
+}
+
+let artFor: string | null = null;
+function showArt(track: string | null) {
+  if (track === artFor) return;
+  artFor = track;
+  art.classList.remove('has-art');
+  artImage.hidden = true;
+  if (!track || noArt.has(track)) return;
+  artImage.onload = () => {
+    if (artFor !== track) return;
+    artImage.hidden = false;
+    art.classList.add('has-art');
+  };
+  artImage.onerror = () => noArt.add(track);
+  artImage.src = artUrl(track);
 }
 
 function textBlock(title: string, caption?: string): HTMLElement {
@@ -351,13 +394,14 @@ function renderQueue(current: PlayState) {
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-index]')?.dataset.key;
   queueList.replaceChildren(...enterQueue(queue.map((track, index) => {
     const item = document.createElement('li');
-    item.className = 'row queue-row';
+    item.className = 'row queue-row swipe-row';
+    item.dataset.leftLabel = 'Remove';
     item.dataset.index = String(index);
     item.dataset.track = track;
     item.dataset.key = `${track}#${queue.slice(0, index).filter((other) => other === track).length}`;
     const handle = iconButton(icons.grip, `Move ${songName(track)}. Use the up and down arrow keys`, () => {}, 'icon-button drag-handle');
     const remove = iconButton(icons.close, `Remove ${songName(track)} from Up next`, () => removeFromQueue(item, index, track));
-    item.append(handle, tile(songName(track), false), textBlock(songName(track)), remove);
+    item.append(handle, tile(songName(track), false, track), textBlock(songName(track)), remove);
     return [item.dataset.key, item];
   })));
   if (focused) queueList.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"] .drag-handle`)?.focus();
@@ -369,14 +413,17 @@ function renderLibrary(current: PlayState) {
   trackList.replaceChildren(...enterTracks(shown.map((track) => {
     const playing = track === current.track && !current.live;
     const item = document.createElement('li');
-    item.className = 'row track-row';
+    item.className = 'row track-row swipe-row';
     item.classList.toggle('current', playing);
+    item.dataset.track = track;
+    item.dataset.rightLabel = 'Add to Up next';
+    item.dataset.leftLabel = 'Remove';
     const main = document.createElement('button');
     main.type = 'button';
     main.className = 'row-main';
     main.setAttribute('aria-current', String(playing));
     const length = durations.get(track);
-    main.append(tile(songName(track), playing), textBlock(songName(track), [formatOf(track), length ? formatTime(length) : ''].filter(Boolean).join(' · ')));
+    main.append(tile(songName(track), playing, track), textBlock(songName(track), [formatOf(track), length ? formatTime(length) : ''].filter(Boolean).join(' · ')));
     if (playing && current.playing) main.append(equalizer());
     main.addEventListener('click', () => {
       if (playing) playerSheet.open();
@@ -517,19 +564,32 @@ document.addEventListener('keydown', (event) => {
 addEventListener('scroll', closeSongMenu, { passive: true });
 addEventListener('pagehide', flushToast);
 
-/* ---------- Swipe a queue row to remove it ---------- */
+/* ---------- Swipe songs: right adds to Up next, left removes ---------- */
 
-function enableSwipeRemove(list: HTMLElement) {
+type SwipeActions = { right?: (row: HTMLElement) => void; left?: (row: HTMLElement) => void };
+
+/**
+ * The row follows the finger 1:1 once the gesture is clearly sideways; the action label
+ * underneath lights up once it is far enough, and a quick flick is enough too.
+ */
+/** The lift after a swipe must not also count as a tap on the song. */
+let ignoreClicksUntil = 0;
+
+function enableSwipe(list: HTMLElement, actions: SwipeActions) {
+  list.addEventListener('click', (click) => {
+    if (performance.now() < ignoreClicksUntil) click.stopPropagation();
+  }, { capture: true });
   list.addEventListener('pointerdown', (event) => {
     const target = event.target as HTMLElement;
-    const row = target.closest<HTMLElement>('.queue-row');
-    if (!row || target.closest('button')) return;
+    const row = target.closest<HTMLElement>('.swipe-row');
+    if (!row || target.closest('.drag-handle, .icon-button')) return;
     const startX = event.clientX;
     const startY = event.clientY;
     const startTime = performance.now();
     let offset = 0;
     let swiping = false;
 
+    const allowed = (dx: number) => (dx > 0 ? Boolean(actions.right) : Boolean(actions.left));
     const move = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - startX;
       const dy = moveEvent.clientY - startY;
@@ -540,22 +600,29 @@ function enableSwipeRemove(list: HTMLElement) {
         row.setPointerCapture(moveEvent.pointerId);
         row.classList.add('swiping');
       }
-      // Only leftward; a rightward pull meets resistance.
-      offset = dx < 0 ? dx : Math.sqrt(dx) * 2;
-      row.style.transform = `translateX(${offset}px)`;
+      // A direction without an action meets growing resistance instead of a wall.
+      offset = allowed(dx) ? dx : Math.sign(dx) * Math.sqrt(Math.abs(dx)) * 2;
+      row.style.setProperty('--dx', `${offset}px`);
+      row.dataset.dir = offset > 0 ? 'right' : 'left';
+      row.classList.toggle('armed', allowed(dx) && Math.abs(offset) > row.offsetWidth * SWIPE_SHARE);
     };
     const end = () => {
       row.removeEventListener('pointermove', move);
       row.removeEventListener('pointerup', end);
       row.removeEventListener('pointercancel', end);
       if (!swiping) return;
+      ignoreClicksUntil = performance.now() + 350;
       row.classList.remove('swiping');
-      const velocity = -offset / (performance.now() - startTime);
-      if (-offset > row.offsetWidth * SWIPE_REMOVE_SHARE || velocity > SWIPE_VELOCITY) {
-        removeFromQueue(row, Number(row.dataset.index), row.dataset.track ?? '');
-      } else {
-        row.style.transform = '';
+      const velocity = Math.abs(offset) / (performance.now() - startTime);
+      const fired = row.classList.contains('armed') || (velocity > SWIPE_VELOCITY && allowed(offset));
+      row.classList.remove('armed');
+      if (fired && offset < 0) {
+        actions.left?.(row);
+        return;
       }
+      if (fired && offset > 0) actions.right?.(row);
+      row.style.setProperty('--dx', '0px');
+      setTimeout(() => delete row.dataset.dir, 300);
     };
     row.addEventListener('pointermove', move);
     row.addEventListener('pointerup', end);
@@ -724,7 +791,17 @@ $<HTMLButtonElement>('#how-it-works').addEventListener('click', () => {
 });
 
 enableQueueDrag(queueList, (from, to) => connection.send({ type: 'move', from, to }));
-enableSwipeRemove(queueList);
+enableSwipe(queueList, {
+  left: (row) => removeFromQueue(row, Number(row.dataset.index), row.dataset.track ?? ''),
+});
+enableSwipe(trackList, {
+  right: (row) => {
+    const track = row.dataset.track!;
+    connection.send({ type: 'enqueue', track });
+    showToast(`Added “${songName(track)}” to Up next`);
+  },
+  left: (row) => removeFromLibrary(row.dataset.track!, row),
+});
 
 for (const button of playButtons) button.addEventListener('click', () => connection.send({ type: state?.playing ? 'pause' : 'play' }));
 for (const button of previousButtons) button.addEventListener('click', () => connection.send({ type: 'previous' }));
@@ -736,6 +813,12 @@ shareButton.addEventListener('click', () => {
   window.ReactNativeWebView?.postMessage(state?.live ? 'stop-sharing' : 'start-sharing');
 });
 calibrateAllButton.addEventListener('click', openCalibration);
+$<HTMLButtonElement>('#qr-open').addEventListener('click', () => {
+  qrBig.innerHTML = qr.innerHTML;
+  qrSheet.open();
+  window.ReactNativeWebView?.postMessage('bright-on');
+});
+$<HTMLButtonElement>('#qr-close').addEventListener('click', () => qrSheet.close());
 sheetStart.addEventListener('click', () => void calibrateAll());
 sheetClose.addEventListener('click', () => calibrationSheet.close());
 copyLink.addEventListener('click', async () => {
@@ -838,6 +921,7 @@ async function loadInfo() {
   qr.innerHTML = info.qr;
   guestLink.href = info.url;
   guestLink.textContent = info.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  qrLink.textContent = guestLink.textContent;
 }
 
 document.body.dataset.view = view;

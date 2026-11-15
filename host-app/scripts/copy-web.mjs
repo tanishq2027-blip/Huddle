@@ -7,7 +7,7 @@ const target = join(import.meta.dirname, '..', 'modules', 'huddle-server', 'andr
 
 execSync('npm run build', { cwd: root, stdio: 'inherit' });
 mkdirSync(target, { recursive: true });
-const files = ['public/guest.html', 'public/host.html', 'public/style.css', 'public/build/guest.js', 'public/build/host.js'];
+const files = ['public/backdrop.png', 'public/guest.html', 'public/host.html', 'public/style.css', 'public/build/guest.js', 'public/build/host.js'];
 for (const file of files) {
   copyFileSync(join(root, file), join(target, file.split('/').at(-1)));
 }

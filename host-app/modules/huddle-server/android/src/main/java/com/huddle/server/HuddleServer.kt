@@ -1,6 +1,7 @@
 package com.huddle.server
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.SystemClock
 import android.util.Log
 import com.google.zxing.BarcodeFormat
@@ -15,6 +16,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Timer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -51,6 +53,7 @@ private val STATIC_FILES = mapOf(
   "/style.css" to Pair("web/style.css", "text/css; charset=utf-8"),
   "/build/guest.js" to Pair("web/guest.js", "text/javascript; charset=utf-8"),
   "/build/host.js" to Pair("web/host.js", "text/javascript; charset=utf-8"),
+  "/backdrop.png" to Pair("web/backdrop.png", "image/png"),
   "/fonts/sans-400.woff2" to Pair("web/sans-400.woff2", "font/woff2"),
   "/fonts/sans-500.woff2" to Pair("web/sans-500.woff2", "font/woff2"),
   "/fonts/sans-600.woff2" to Pair("web/sans-600.woff2", "font/woff2"),
@@ -139,6 +142,7 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
         session.method == Method.POST && path == "/api/calibration-recording" -> handleRecording(session)
         session.method != Method.GET -> text(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed")
         path == "/api/info" -> handleInfo()
+        path == "/api/art" -> handleArt(session.parameters["name"]?.firstOrNull() ?: "")
         path == "/api/track-size" -> handleTrackSize(session.parameters["name"]?.firstOrNull() ?: "")
         path.startsWith("/audio/") -> handleAudio(path.removePrefix("/audio/"))
         path == "/host" && !isLoopback(session.remoteIpAddress) ->
@@ -165,6 +169,28 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
     val file = File(musicDir, name)
     val type = AUDIO_TYPES.getValue(name.substringAfterLast('.').lowercase())
     return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, type, file.inputStream(), file.length())
+  }
+
+  /** Embedded cover art per song; an empty array means the file has none. */
+  private val artwork = ConcurrentHashMap<String, ByteArray>()
+
+  private fun handleArt(name: String): Response {
+    if (name !in listTracks()) return text(Response.Status.NOT_FOUND, "Not found")
+    val picture = artwork.getOrPut(name) {
+      val retriever = MediaMetadataRetriever()
+      try {
+        retriever.setDataSource(File(musicDir, name).path)
+        retriever.embeddedPicture ?: ByteArray(0)
+      } catch (error: RuntimeException) {
+        ByteArray(0)
+      } finally {
+        retriever.release()
+      }
+    }
+    if (picture.isEmpty()) return text(Response.Status.NOT_FOUND, "No artwork")
+    val type = if (picture.size > 3 && picture[1] == 0x50.toByte() && picture[2] == 0x4E.toByte()) "image/png" else "image/jpeg"
+    return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, type, picture.inputStream(), picture.size.toLong())
+      .apply { addHeader("Cache-Control", "max-age=3600") }
   }
 
   /** Lets the host page show each song's bitrate without downloading it. */
@@ -203,6 +229,7 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
       return text(Response.Status.UNSUPPORTED_MEDIA_TYPE, "Use an MP3, M4A or WAV file")
     }
     saveBody(session, File(musicDir, name))
+    artwork.remove(name)
     broadcast(tracksMessage())
     return text(Response.Status.CREATED, "Added")
   }
@@ -406,6 +433,7 @@ class HuddleServer(private val context: Context) : NanoWSD(PORT) {
           val wasPlaying = playing
           val outcome = removeFromPlaylist(requested, listTracks())
           File(musicDir, File(requested).name).delete()
+          artwork.remove(requested)
           if (outcome == "switched" && wasPlaying) startFrom(0.0) else if (outcome != "none") pausedAt(0.0)
           tracksChanged = true
         }

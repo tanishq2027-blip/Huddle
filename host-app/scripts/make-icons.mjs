@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 const SIZE = 1024;
-const YELLOW = [245, 195, 59];
-const INK = [28, 26, 22];
+const MAGENTA = [191, 64, 250];
+const INK = [4, 6, 7];
 const WHITE = [255, 255, 255];
 const assets = join(import.meta.dirname, '..', 'assets');
 
@@ -83,10 +83,10 @@ function solid(color) {
   return png(pixels);
 }
 
-writeFileSync(join(assets, 'icon.png'), draw(INK, YELLOW, 1));
+writeFileSync(join(assets, 'icon.png'), draw(INK, MAGENTA, 1));
 writeFileSync(join(assets, 'splash-icon.png'), draw(INK, null, 1));
-writeFileSync(join(assets, 'favicon.png'), draw(INK, YELLOW, 1));
+writeFileSync(join(assets, 'favicon.png'), draw(INK, MAGENTA, 1));
 // Android crops adaptive icons, so the mark sits inside the safe centre.
 writeFileSync(join(assets, 'android-icon-foreground.png'), draw(INK, null, 0.72));
-writeFileSync(join(assets, 'android-icon-background.png'), solid(YELLOW));
+writeFileSync(join(assets, 'android-icon-background.png'), solid(MAGENTA));
 writeFileSync(join(assets, 'android-icon-monochrome.png'), draw(WHITE, null, 0.72));

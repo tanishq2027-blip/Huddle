@@ -136,7 +136,7 @@ export function Scanner({ onJoin }: { onJoin: (url: string) => void }) {
 const useStyles = makeStyles((c) => {
   const corner = { position: 'absolute' as const, width: 34, height: 34, borderColor: c.accent };
   return {
-    screen: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 20, justifyContent: 'center', gap: 12 },
+    screen: { flex: 1, backgroundColor: 'transparent', paddingHorizontal: 20, justifyContent: 'center', gap: 12 },
     title: { ...type.largeTitle, color: c.text },
     body: { ...type.body, color: c.text2 },
     frame: {

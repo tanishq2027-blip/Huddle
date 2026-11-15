@@ -40,7 +40,7 @@ export function GuestHome({ joined, onHost, onLeave, onIntro }: Props) {
 }
 
 const useStyles = makeStyles((c) => ({
-  screen: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 20, paddingBottom: 16 },
+  screen: { flex: 1, backgroundColor: 'transparent', paddingHorizontal: 20, paddingBottom: 16 },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 16, marginRight: -8 },
   heading: { ...type.largeTitle, color: c.text },
   middle: { flex: 1, justifyContent: 'center', gap: 12 },

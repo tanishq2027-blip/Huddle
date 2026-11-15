@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FAF8F4">
+  <meta name="theme-color" content="#F5F2FD">
   <title>Huddle Host</title>
-  <script>(function () { var c = window.__huddleTheme; try { c = c || localStorage.getItem('huddle-theme'); } catch (e) {} if (c !== 'light' && c !== 'dark') c = window.__huddleSystem || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = c; })();</script>
+  <script>(function () { var q = new URLSearchParams(location.search); var app = q.has('app') || q.has('autojoin') || !!window.__huddleTheme; if (q.get('system')) window.__huddleSystem = q.get('system'); var c = window.__huddleTheme || q.get('theme'); if (app && c) window.__huddleTheme = c; try { c = c || localStorage.getItem('huddle-theme'); } catch (e) {} if (c !== 'light' && c !== 'dark') c = window.__huddleSystem || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = c; if (app) document.documentElement.classList.add('in-app'); })();</script>
   <link rel="preload" href="/fonts/sans-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/sans-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div class="backdrop" aria-hidden="true"><i class="b1"></i><i class="b2"></i></div>
   <main class="app host">
     <header class="top">
       <div class="top-text">
@@ -29,7 +30,20 @@
     </header>
 
     <!-- Music: what plays -->
-    <section class="section" data-panel="music" aria-labelledby="queue-heading">
+    <div id="mode" class="segmented" data-panel="music" role="group" aria-label="What to play" hidden>
+      <span class="segmented-thumb" aria-hidden="true"></span>
+      <button id="mode-songs" type="button" aria-pressed="true">Library</button>
+      <button id="mode-share" type="button" aria-pressed="false">Phone audio</button>
+    </div>
+
+    <section id="share-controls" class="share-panel" data-panel="music" hidden>
+      <div class="share-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h2>Share phone audio</h2>
+      <p id="share-status" role="status" class="hint">Plays any app on this phone through every friend's phone. Some apps block this.</p>
+      <button id="share" type="button" class="primary">Start sharing</button>
+    </section>
+
+    <section id="queue-section" class="section" data-panel="music" aria-labelledby="queue-heading">
       <div class="section-head">
         <h2 id="queue-heading">Up next</h2>
         <span id="queue-hint" class="hint">Drag to reorder</span>
@@ -38,7 +52,7 @@
       <p id="queue-empty" class="empty">Nothing queued. Tap <span class="inline-icon" aria-label="more">•••</span> on a song to add it.</p>
     </section>
 
-    <section class="section" data-panel="music" aria-labelledby="library-heading">
+    <section id="library-section" class="section" data-panel="music" aria-labelledby="library-heading">
       <div class="section-head">
         <h2 id="library-heading">Library</h2>
         <label class="pill-button upload">
@@ -54,10 +68,12 @@
 
     <!-- Party: who is listening -->
     <section id="invite" class="invite" data-panel="control" aria-labelledby="invite-heading">
-      <div id="qr" class="qr" role="img" aria-label="QR code friends scan to join"></div>
+      <button id="qr-open" type="button" class="qr-button" aria-label="Show the code full screen">
+        <span id="qr" class="qr" role="img" aria-label="QR code friends scan to join"></span>
+      </button>
       <div class="invite-text">
         <h2 id="invite-heading">Invite friends</h2>
-        <p>Scan with any phone camera. Everyone needs the same Wi-Fi or your hotspot.</p>
+        <p>Scan with any phone camera. Tap the code to make it bigger. Everyone needs the same Wi-Fi or your hotspot.</p>
         <div class="link-row">
           <a id="guest-link" href="/"></a>
           <button id="copy-link" type="button" class="pill-button small">Copy</button>
@@ -86,7 +102,6 @@
   <!-- Floating player -->
   <div id="deck" class="deck" role="region" aria-label="Player">
     <button id="deck-open" type="button" class="deck-main" aria-label="Open player">
-      <span id="deck-tile" class="tile" aria-hidden="true">♪</span>
       <span class="deck-text">
         <span id="deck-title" class="deck-title">Add a song to start</span>
         <span id="deck-sub" class="deck-sub">Nothing playing</span>
@@ -112,13 +127,7 @@
     <div class="scrim"></div>
     <section class="sheet player-sheet" role="dialog" aria-modal="true" aria-label="Now playing">
       <span class="grabber" aria-hidden="true"></span>
-      <div id="mode" class="segmented" role="group" aria-label="What to play" hidden>
-        <span class="segmented-thumb" aria-hidden="true"></span>
-        <button id="mode-songs" type="button" aria-pressed="true">Library</button>
-        <button id="mode-share" type="button" aria-pressed="false">Phone audio</button>
-      </div>
-
-      <div id="art" class="art" aria-hidden="true"><span id="art-letter">♪</span></div>
+      <div id="art" class="art" aria-hidden="true"><span id="art-letter">♪</span><img id="art-image" alt="" hidden></div>
       <div class="player-text">
         <p id="player-status" class="eyebrow">Nothing playing</p>
         <h2 id="track" class="player-title">Add a song to start</h2>
@@ -144,16 +153,23 @@
         </div>
       </div>
 
-      <div id="share-controls" class="share-controls" hidden>
-        <p id="share-status" role="status" class="hint">Plays other apps on every friend's phone. Some apps block this.</p>
-        <button id="share" type="button" class="primary">Start sharing</button>
-      </div>
-
       <div class="volume">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 3.5v-11L8 10z"/></svg>
         <input id="volume" class="slider" type="range" min="0" max="100" value="100" step="1" aria-label="Volume on every phone">
         <output id="volume-value" for="volume" class="numbers">100%</output>
       </div>
+    </section>
+  </div>
+
+  <!-- Full-screen invite code -->
+  <div id="qr-layer" class="sheet-layer" hidden>
+    <div class="scrim"></div>
+    <section class="sheet qr-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+      <span class="grabber" aria-hidden="true"></span>
+      <h2 id="qr-title" class="sheet-title">Scan to join</h2>
+      <div id="qr-big" class="qr qr-big" role="img" aria-label="QR code friends scan to join"></div>
+      <p id="qr-link" class="hint"></p>
+      <button id="qr-close" type="button" class="secondary">Done</button>
     </section>
   </div>
 

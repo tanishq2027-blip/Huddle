@@ -12,6 +12,22 @@ const DRAG_SLOP = 6;
 
 const open: Sheet[] = [];
 
+/**
+ * Inside the app, a sheet only covers this web page; the app dims its own status bar and tab
+ * island in step, so the whole screen darkens as one.
+ */
+function tellApp() {
+  window.ReactNativeWebView?.postMessage(open.length ? 'dim:on' : 'dim:off');
+}
+
+declare global {
+  interface Window {
+    huddleCloseSheet?: () => void;
+  }
+}
+/** The app calls this when its dimmed area is tapped. */
+window.huddleCloseSheet = () => open.at(-1)?.close();
+
 export type Sheet = { open: () => void; close: () => void; isOpen: () => boolean };
 
 export function createSheet(layer: HTMLElement, options: { onClose?: () => void; canClose?: () => boolean } = {}): Sheet {
@@ -28,6 +44,7 @@ export function createSheet(layer: HTMLElement, options: { onClose?: () => void;
       void layer.offsetWidth;
       layer.classList.add('open');
       open.push(sheet);
+      tellApp();
       panel.querySelector<HTMLElement>('[autofocus], button:not(:disabled)')?.focus({ preventScroll: true });
     },
     close() {
@@ -35,6 +52,7 @@ export function createSheet(layer: HTMLElement, options: { onClose?: () => void;
       layer.classList.remove('open');
       panel.style.transform = '';
       open.splice(open.indexOf(sheet), 1);
+      tellApp();
       const finish = () => {
         if (!layer.classList.contains('open')) layer.hidden = true;
       };

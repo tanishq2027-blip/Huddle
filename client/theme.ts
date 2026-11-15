@@ -9,7 +9,7 @@ type Resolved = 'light' | 'dark';
 const KEY = 'huddle-theme';
 const REVEAL_MS = 460;
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
-const META_COLORS: Record<Resolved, string> = { light: '#FAF8F4', dark: '#141311' };
+const META_COLORS: Record<Resolved, string> = { light: '#F5F2FD', dark: '#000000' };
 
 declare global {
   interface Window {

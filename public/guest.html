@@ -3,20 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FAF8F4">
+  <meta name="theme-color" content="#F5F2FD">
   <title>Huddle</title>
-  <script>(function () { var c = window.__huddleTheme; try { c = c || localStorage.getItem('huddle-theme'); } catch (e) {} if (c !== 'light' && c !== 'dark') c = window.__huddleSystem || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = c; })();</script>
+  <script>(function () { var q = new URLSearchParams(location.search); var app = q.has('app') || q.has('autojoin') || !!window.__huddleTheme; if (q.get('system')) window.__huddleSystem = q.get('system'); var c = window.__huddleTheme || q.get('theme'); if (app && c) window.__huddleTheme = c; try { c = c || localStorage.getItem('huddle-theme'); } catch (e) {} if (c !== 'light' && c !== 'dark') c = window.__huddleSystem || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = c; if (app) document.documentElement.classList.add('in-app'); })();</script>
   <link rel="preload" href="/fonts/sans-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/sans-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div class="backdrop" aria-hidden="true"><i class="b1"></i><i class="b2"></i></div>
   <main class="guest">
     <section id="join" class="join view">
       <svg class="join-mark" viewBox="0 0 52 52" aria-hidden="true">
-        <rect width="52" height="52" rx="16" fill="#F5C33B" stroke="none"/>
-        <circle cx="20" cy="26" r="8" fill="#1C1A16" stroke="none"/>
-        <circle cx="32" cy="26" r="8" fill="none" stroke="#1C1A16" stroke-width="3"/>
+        <rect width="52" height="52" rx="16" fill="#BF40FA" stroke="none"/>
+        <circle cx="20" cy="26" r="8" fill="#040607" stroke="none"/>
+        <circle cx="32" cy="26" r="8" fill="none" stroke="#040607" stroke-width="3"/>
       </svg>
       <h1 class="join-title">Join the <em>party</em></h1>
       <p class="lead">Your phone becomes one of the speakers.</p>
